@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main, Vinesh, Bhargav, Omkarnadh, Pavan]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python:
+    name: Python 3.11
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements/base.txt
+      - name: Lint
+        run: ruff check backend
+      - name: Test
+        run: python -m pytest backend -q
+
+  frontend_check:
+    name: Detect frontend
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        run: |
+          if [ -f frontend/package.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  frontend:
+    name: Frontend
+    needs: frontend_check
+    if: needs.frontend_check.outputs.present == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+      - name: Test
+        working-directory: frontend
+        run: npm test -- --run
