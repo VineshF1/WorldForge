@@ -1,6 +1,6 @@
-# WorldForge
+# WorldForge - Action-Conditioned Generative World Model Simulator
 
-Action-conditioned generative world model simulator: keyboard actions travel over WebRTC from a React canvas, and an AI model generates the next frames.
+WorldForge is an action-conditioned generative world model. Instead of rendering a hand-built game world, it learns to predict the next frames from the player's actions: keyboard input from a React canvas travels over WebRTC to a Python backend, and a generative model returns the next frame of an imagined 3D environment. The goal is a real-time, interactive simulator that can be driven like a game and compared against recorded ground truth.
 
 ## Repository layout
 
