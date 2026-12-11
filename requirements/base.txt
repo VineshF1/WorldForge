@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+pydantic-settings
+httpx
+aiortc
+av
+numpy
+pillow
+pytest
+pytest-asyncio
+ruff
+aiohttp

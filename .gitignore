@@ -1,0 +1,36 @@
+# Internal team documents: never commit. Shared as a zip in the team channel.
+docs/team/
+
+# Python
+.venv/
+.hermes/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+
+# Dataset and model artifacts
+dataset/raw/*
+!dataset/raw/.gitkeep
+dataset/processed/latents/
+dataset/processed/*.npz
+models/checkpoints/
+models/vae/outputs/
+backend/tests/output/
+
+# Local media and logs
+*.mp4
+*.log
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
