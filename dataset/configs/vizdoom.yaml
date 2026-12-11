@@ -1,0 +1,15 @@
+env_id: ViZDoom/deadly_corridor
+scenario: deadly_corridor
+config: deadly_corridor.cfg
+fps: 10
+frame_size: [128, 128]
+render_size: [320, 240]
+action_map:
+  NOOP: []
+  MOVE_FORWARD: [MOVE_FORWARD]
+  MOVE_BACKWARD: [MOVE_BACKWARD]
+  TURN_LEFT: [TURN_LEFT]
+  TURN_RIGHT: [TURN_RIGHT]
+  PICK_OBJECT: [USE]
+  STOP: end_episode
+  RESET: new_episode
