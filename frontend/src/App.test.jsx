@@ -1,26 +1,36 @@
 
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { describe, it, expect } from 'vitest'
 import App from './App'
 
-describe('App component', () => {
-  it('renders the Get started heading', () => {
+describe('WorldForge Dashboard', () => {
+  it('renders the WorldForge heading', () => {
     render(<App />)
 
     expect(
-      screen.getByRole('heading', { name: /get started/i }),
+      screen.getByRole('heading', { name: 'WorldForge' }),
     ).toBeInTheDocument()
   })
 
-  it('increments the counter when clicked', () => {
+  it('renders the simulation viewport', () => {
     render(<App />)
 
-    const button = screen.getByRole('button', { name: /count is 0/i })
+    expect(
+      screen.getByRole('heading', { name: 'Environment Preview' }),
+    ).toBeInTheDocument()
+  })
 
-    fireEvent.click(button)
+  it('renders the controls panel', () => {
+    render(<App />)
 
     expect(
-      screen.getByRole('button', { name: /count is 1/i }),
+      screen.getByRole('heading', { name: 'Controls' }),
     ).toBeInTheDocument()
+  })
+
+  it('shows NOOP when no keyboard input is active', () => {
+    render(<App />)
+
+    expect(screen.getByText('NOOP')).toBeInTheDocument()
   })
 })
