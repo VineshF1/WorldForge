@@ -45,7 +45,13 @@ def _coerce_latent_scale(value: Any) -> np.ndarray:
             raise ValueError(f"latent_scale array must have dtype float32, got {value.dtype}")
         scale = value
     elif isinstance(value, (int, float, np.integer, np.floating)):
-        scale = np.asarray(value, dtype=np.float32)
+        try:
+            numeric = float(value)
+        except OverflowError as exc:
+            raise ValueError(f"latent_scale must fit in float32, got {value}") from exc
+        if not np.isfinite(numeric) or abs(numeric) > float(np.finfo(np.float32).max):
+            raise ValueError(f"latent_scale must be finite and fit in float32, got {value}")
+        scale = np.asarray(numeric, dtype=np.float32)
     else:
         raise TypeError(f"latent_scale must be a float32 scalar, got {type(value).__name__}")
 
