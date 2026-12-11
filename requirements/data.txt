@@ -2,5 +2,3 @@ ai2thor
 pillow
 numpy
 pyyaml
-# Fallback simulator when the AI2-THOR Unity build is unavailable (e.g. Windows).
-vizdoom

@@ -1,20 +1,19 @@
 # 0001 — Dataset choice: AI2-THOR RoboTHOR (default) / ViZDoom (fallback)
 
-- Status: Fallback active on the Day 1 Windows host
+- Status: Accepted — AI2-THOR active via Docker (Linux)
 - Date: 2026-12-11
 - Owner: Bhargav (Pair 1 — Dataset & VAE)
 - Branch: `Bhargav`
 
 ## Decision
 
-- **Preferred default:** AI2-THOR RoboTHOR apartments, training scene
+- **Active default:** AI2-THOR RoboTHOR apartments, training scene
   `FloorPlan_Train1_1`, smoke-test scene iTHOR `FloorPlan10`.
-- **Week 1 fallback:** ViZDoom scenario `deadly_corridor`, active because the
-  AI2-THOR Unity build has no Windows release and this host has no WSL or
-  Docker. ViZDoom is itself blocked on this host by Smart App Control; see
-  "Environment blocker" below. No frames are fabricated.
+- **Fallback:** ViZDoom scenario `deadly_corridor`, retained but not active.
+  Docker supplies the Linux runtime that native Windows lacks; see
+  "Fallback and activation" below.
 
-## Why AI2-THOR (preferred default)
+## Why AI2-THOR
 
 - Real 3D geometry rendered through a first-person camera, so frames are true
   egocentric views rather than a 2D proxy.
@@ -37,7 +36,11 @@ smoke scene produces a frame do we load `FloorPlan_Train1_1`.
 The fallback is the ViZDoom scenario `deadly_corridor`. It keeps the manifest
 and latent schemas unchanged.
 
-On Day 1 the smoke test failed before Unity could launch:
+Day 1 update: Docker Desktop is installed with a Linux engine, so the AI2-THOR
+default is executable in a container. The fallback below is retained for hosts
+where Docker, a GPU, or the Unity build is unavailable, but it is not active.
+
+On native Windows the smoke test failed before Unity could launch:
 
 ```text
 ValueError: Invalid commit_id: f0825767cd50d69f666c7f282e54abfe58f1e917
@@ -46,11 +49,12 @@ ValueError: Invalid commit_id: f0825767cd50d69f666c7f282e54abfe58f1e917
 
 AI2-THOR 5.0.0 only auto-downloads Linux and macOS builds
 (`AUTO_BUILD_PLATFORMS = [OSXIntel64, Linux64, CloudRendering]`). A retry
-produced the same error. WSL and Docker are not installed on this host.
+produced the same error. Native Windows therefore cannot run the engine.
 
-ViZDoom was then installed as the declared fallback, but this host enforces
-Microsoft Smart App Control (`VerifiedAndReputablePolicyState = 1`), which
-blocks the unsigned native extension:
+Before Docker was available, ViZDoom was tried as the declared fallback, but
+the Windows host enforces Microsoft Smart App Control
+(`VerifiedAndReputablePolicyState = 1`), which blocks the unsigned native
+extension:
 
 ```text
 ImportError: DLL load failed while importing vizdoom:
@@ -60,19 +64,15 @@ An Application Control policy has blocked this file.
 Windows Code Integrity event 3077 records the block for
 `vizdoom.cp311-win_amd64.pyd` under policy
 `{0283ac0f-fff1-49ae-ada1-8a933130cad6}`. The same policy blocks
-`vizdoom.exe`. The check script reports this error and exits non-zero; it does
-not write fake frames.
+`vizdoom.exe`. This history is kept so the fallback decision is auditable.
 
-Smallest remediation, for the user to choose:
-
-1. Disable Smart App Control (Windows Settings → Privacy & security → Windows
-   security → App & browser control → Smart App Control), then rerun; or
-2. Run the check on Linux/macOS, WSL2, or Docker, where the AI2-THOR default
-   also works.
+Resolution: run the same checkout in a Linux Docker container, where the
+AI2-THOR Unity build and Xvfb are available. See "Install" below. No frames are
+fabricated.
 
 ## Limitations
 
-AI2-THOR (preferred default):
+AI2-THOR (active default):
 
 - Unity apartments, not a real warehouse, so domain gap remains.
 - `PickupObject` is a no-op when nothing is in reach.
@@ -80,7 +80,7 @@ AI2-THOR (preferred default):
 - RoboTHOR visuals are lower-fidelity than iTHOR rooms.
 - `STOP` is a client control; it is not recorded in episodes.
 
-ViZDoom `deadly_corridor` (active fallback):
+ViZDoom `deadly_corridor` (inactive fallback):
 
 - 2.5D raycast graphics, not full 3D geometry, so it is a weaker proxy for the
   target world.
@@ -93,15 +93,56 @@ ViZDoom `deadly_corridor` (active fallback):
 
 ## Install
 
-Python 3.11 or 3.12.
+Python 3.11 or 3.12 on Linux/macOS, or Docker on Windows.
+
+Native Linux/macOS:
 
 ```bash
 python -m pip install -r requirements/data.txt
+xvfb-run -a python scripts/check_ai2thor.py   # headless Linux
 ```
 
-`requirements/data.txt` contains `ai2thor`, `pillow`, `numpy`, `pyyaml`, and
-`vizdoom`. AI2-THOR's first `Controller(...)` launch downloads the Unity build
-once (several hundred MB) into `~/.ai2thor`; later runs work offline.
+Windows via Docker (Linux container, Xvfb):
+
+```bash
+docker build -t worldforge/ai2thor -f dataset/docker/ai2thor.Dockerfile dataset/docker
+docker run --rm --shm-size=1g \
+  -v "$PWD:/app" -w /app \
+  -v worldforge-ai2thor-build:/root/.ai2thor \
+  worldforge/ai2thor \
+  sh -c 'Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+         sleep 2; export DISPLAY=:99; python scripts/check_ai2thor.py'
+```
+
+Start Xvfb directly rather than through `xvfb-run`: in this slim image
+`xvfb-run` can hang while waiting for Xvfb's readiness signal, even though the
+server is up. The manual `DISPLAY=:99` form above was the verified Day 1 path.
+
+`requirements/data.txt` contains `ai2thor`, `pillow`, `numpy`, and `pyyaml`.
+Install `vizdoom` only if the fallback is activated. AI2-THOR's first
+`Controller(...)` launch downloads the Unity build once (several hundred MB)
+into `~/.ai2thor`; the named Docker volume keeps it for later offline runs.
+
+## Day 1 verification
+
+`scripts/check_ai2thor.py` passed in the Docker image above on 2026-12-11:
+
+```text
+Smoke frame shape: (128, 128, 3) dtype=uint8
+Saved smoke frame: dataset/raw/_smoke/smoke_FloorPlan10.png
+Training scene name: FloorPlan_Train1_1
+RoboTHOR scenes available: 75
+Saved training frame: dataset/raw/_smoke/train_FloorPlan_Train1_1.png
+NOOP -> Pass: success=True
+MOVE_FORWARD -> MoveAhead: success=True
+TURN_LEFT -> RotateLeft: success=True
+TURN_RIGHT -> RotateRight: success=True
+PICK_OBJECT -> PickupObject object=Apple: success=True
+```
+
+RoboTHOR scenes warn that the default agent is not the standard LoCoBot
+(`agentMode='locobot'`); the frozen config keeps the default agent, and the
+warning is non-fatal.
 
 ## Action mapping
 

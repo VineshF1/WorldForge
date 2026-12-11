@@ -1,13 +1,17 @@
-"""Smoke-test the Week 1 simulator and save labelled frames.
+"""Smoke-test the AI2-THOR build and the frozen action mapping.
 
-AI2-THOR is the preferred dataset, but it ships no Windows Unity build. On the
-Day 1 Windows host this script therefore runs the declared ViZDoom fallback
-(``deadly_corridor``). It renders at 320x240, resizes each frame once to the
-128x128 dataset contract, and saves a frame to ``dataset/raw/_smoke/``.
+Run from the repository root on Linux/macOS (headless Linux needs Xvfb):
 
-Run from the repository root:
+    xvfb-run -a python scripts/check_ai2thor.py
 
-    python scripts/check_ai2thor.py
+On Windows, start Xvfb inside the Linux container described in
+``dataset/docker/ai2thor.Dockerfile`` (see ``docs/decisions/0001-dataset.md``
+for the verified command).
+
+The script loads the small iTHOR smoke scene first so a broken Unity build is
+caught before paying the cost of a RoboTHOR apartment. It then loads the
+training scene, runs the five mapped actions from the deterministic reset
+pose, and saves one frame per scene to ``dataset/raw/_smoke/`` (gitignored).
 """
 
 from __future__ import annotations
@@ -18,18 +22,11 @@ import yaml
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG_PATH = ROOT / "dataset" / "configs" / "vizdoom.yaml"
+CONFIG_PATH = ROOT / "dataset" / "configs" / "ai2thor.yaml"
 SMOKE_DIR = ROOT / "dataset" / "raw" / "_smoke"
 
-# Canonical actions exercised from the deterministic episode start.
+# Canonical actions exercised in order, using the names from the contract.
 SMOKE_ACTIONS = ["NOOP", "MOVE_FORWARD", "TURN_LEFT", "TURN_RIGHT", "PICK_OBJECT"]
-
-POSE_VARIABLES = [
-    ("POSITION_X", "POSITION_X"),
-    ("POSITION_Y", "POSITION_Y"),
-    ("POSITION_Z", "POSITION_Z"),
-    ("ANGLE", "ANGLE"),
-]
 
 
 def load_config() -> dict:
@@ -37,112 +34,143 @@ def load_config() -> dict:
         return yaml.safe_load(handle)
 
 
-def enum_name(enum_type, member) -> str:
-    members = getattr(enum_type, "__members__", None)
-    if members:
-        for name, value in members.items():
-            if value == member:
-                return name
-    return str(member).rsplit(".", 1)[-1].rstrip(">")
+def controller_kwargs(config: dict) -> dict:
+    width, height = config["frame_size"]
+    return {
+        "width": width,
+        "height": height,
+        "gridSize": config["grid_size"],
+        "snapToGrid": True,
+    }
 
 
-def button_vector(button_names: list[str], wanted: list[str]) -> list[int]:
-    wanted_set = set(wanted)
-    return [1 if name in wanted_set else 0 for name in button_names]
+def action_kwargs(config: dict, canonical: str) -> dict:
+    if canonical in ("MOVE_FORWARD", "MOVE_BACKWARD"):
+        return {"moveMagnitude": config["grid_size"]}
+    if canonical in ("TURN_LEFT", "TURN_RIGHT"):
+        return {"degrees": config["rotate_degrees"]}
+    return {}
 
 
-def describe_pose(vzd, game, state) -> dict:
-    if state is None or state.game_variables is None:
-        return {}
-    available = list(game.get_available_game_variables())
-    values = list(state.game_variables)
-    pose = {}
-    for label, attribute in POSE_VARIABLES:
-        variable = getattr(vzd.GameVariable, attribute)
-        if variable in available:
-            pose[label] = float(values[available.index(variable)])
-    return pose
+def describe_pose(event) -> dict:
+    agent = event.metadata["agent"]
+    return {
+        "position": agent["position"],
+        "rotation": agent["rotation"],
+        "cameraHorizon": agent["cameraHorizon"],
+    }
 
 
-def save_frame(frame, name: str, frame_size: list[int]) -> Path:
+def find_pickable(event):
+    """Return the nearest visible pickupable object, else the nearest one."""
+    agent = event.metadata["agent"]["position"]
+
+    def distance(obj) -> float:
+        position = obj["position"]
+        return (position["x"] - agent["x"]) ** 2 + (
+            position["z"] - agent["z"]
+        ) ** 2
+
+    candidates = [
+        obj for obj in event.metadata.get("objects", []) if obj.get("pickupable")
+    ]
+    if not candidates:
+        return None
+    visible = [obj for obj in candidates if obj.get("visible")]
+    return min(visible or candidates, key=distance)
+
+
+def save_frame(event, name: str) -> Path:
     SMOKE_DIR.mkdir(parents=True, exist_ok=True)
     path = SMOKE_DIR / f"{name}.png"
-    image = Image.fromarray(frame)
-    width, height = frame_size
-    if image.size != (width, height):
-        image = image.resize((width, height), Image.Resampling.BILINEAR)
-    image.save(path)
+    Image.fromarray(event.frame).save(path)
     return path
 
 
 def main() -> int:
     config = load_config()
-    print("AI2-THOR has no Windows Unity build; running ViZDoom fallback.")
-    print(f"Scenario: {config['scenario']}")
+    kwargs = controller_kwargs(config)
 
+    # Imported here so linting and ``--help`` do not need the Unity build.
+    from ai2thor.controller import Controller
+
+    smoke = None
+    training = None
     try:
-        import vizdoom as vzd
-    except (ImportError, OSError) as error:
-        message = str(error)
-        print(f"ViZDoom failed to load: {message}")
-        if "Application Control policy" in message or "DLL load failed" in message:
-            print(
-                "This host enforces Smart App Control, which blocks the "
-                "unsigned vizdoom native extension."
-            )
-            print(
-                "Disable Smart App Control or run on Linux/macOS/WSL/Docker. "
-                "No frames were written."
-            )
-        return 3
+        # 1. Smoke scene first: proves the Unity build launches.
+        print(f"Loading smoke scene {config['smoke_scene']} ...")
+        smoke = Controller(scene=config["smoke_scene"], **kwargs)
+        smoke_event = smoke.last_event
+        print(
+            f"Smoke frame shape: {smoke_event.frame.shape} "
+            f"dtype={smoke_event.frame.dtype}"
+        )
+        smoke_path = save_frame(smoke_event, f"smoke_{config['smoke_scene']}")
+        print(f"Saved smoke frame: {smoke_path}")
 
-    cfg_path = Path(vzd.scenarios_path) / config["config"]
-    game = vzd.DoomGame()
-    try:
-        game.load_config(str(cfg_path))
-        game.set_window_visible(False)
-        game.set_screen_resolution(vzd.ScreenResolution.RES_320X240)
-        game.set_screen_format(vzd.ScreenFormat.RGB24)
-
-        for _, attribute in POSE_VARIABLES:
-            game.add_available_game_variable(getattr(vzd.GameVariable, attribute))
-        if vzd.Button.USE not in game.get_available_buttons():
-            game.add_available_button(vzd.Button.USE)
-
-        game.init()
-        game.new_episode()
-        state = game.get_state()
-        frame = state.screen_buffer
-        print(f"Frame shape: {frame.shape} dtype={frame.dtype}")
-        frame_path = save_frame(frame, f"vizdoom_{config['scenario']}", config["frame_size"])
-        saved = Image.open(frame_path)
-        print(f"Saved frame: {frame_path} size={saved.size}")
-        print(f"Start pose: {describe_pose(vzd, game, state)}")
-
-        button_names = [enum_name(vzd.Button, b) for b in game.get_available_buttons()]
-        action_map = config["action_map"]
-        for canonical in SMOKE_ACTIONS:
-            vector = button_vector(button_names, action_map[canonical])
-            reward = game.make_action(vector, 1)
-            state = game.get_state()
-            if state is None:
-                print(f"{canonical}: episode finished before a frame was produced.")
-                break
-            frame = state.screen_buffer
-            print(
-                f"{canonical} -> {action_map[canonical]}: "
-                f"frame={frame.shape} dtype={frame.dtype} "
-                f"reward={reward:.2f} pose={describe_pose(vzd, game, state)}"
-            )
-        return 0
-    except Exception as error:  # noqa: BLE001 - surface the engine error directly
-        print(f"ViZDoom smoke test failed: {error!r}")
-        return 4
-    finally:
+        # 2. Training scene. If the apartment will not load, record the
+        #    downgrade to the smoke scene instead of faking 3D data.
+        scene = config["scene"]
+        print(f"Loading training scene {scene} ...")
         try:
-            game.close()
-        except Exception as error:  # noqa: BLE001 - best-effort cleanup
-            print(f"Failed to close ViZDoom: {error!r}")
+            training = Controller(scene=scene, **kwargs)
+        except Exception as error:  # noqa: BLE001 - surface the engine error
+            print(f"Training scene failed to load: {error!r}")
+            scene = config["smoke_scene"]
+            print(f"Downgrading training recording to {scene}.")
+            training = Controller(scene=scene, **kwargs)
+
+        event = training.reset()
+        scene_name = event.metadata.get("sceneName", scene)
+        print(f"Training scene name: {scene_name}")
+        try:
+            robothor_scenes = training.robothor_scenes()
+            print(f"RoboTHOR scenes available: {len(robothor_scenes)}")
+        except Exception as error:  # noqa: BLE001 - report, do not hide
+            print(f"robothor_scenes() unavailable: {error!r}")
+
+        start_pose = describe_pose(event)
+        print(f"Fixed start pose: {start_pose}")
+        training_path = save_frame(event, f"train_{scene_name}")
+        print(f"Saved training frame: {training_path}")
+
+        # 3. Run the five mapped actions from the fixed start pose.
+        action_map = config["action_map"]
+        all_succeeded = True
+        for canonical in SMOKE_ACTIONS:
+            engine_action = action_map[canonical]
+            extra = action_kwargs(config, canonical)
+            note = ""
+            if canonical == "PICK_OBJECT":
+                target = find_pickable(event)
+                if target is None:
+                    print("PICK_OBJECT -> PickupObject: no pickupable object found")
+                    all_succeeded = False
+                    continue
+                extra = {"objectId": target["objectId"]}
+                note = f" object={target['objectType']} id={target['objectId']}"
+
+            event = training.step(action=engine_action, **extra)
+            success = bool(event.metadata.get("lastActionSuccess"))
+            all_succeeded = all_succeeded and success
+            error = event.metadata.get("errorMessage", "")
+            print(
+                f"{canonical} -> {engine_action}{note}: "
+                f"frame={event.frame.shape} dtype={event.frame.dtype} "
+                f"success={success} position={event.metadata['agent']['position']}"
+                + (f" error={error!r}" if error else "")
+            )
+
+        return 0 if all_succeeded else 1
+    finally:
+        # 4. Stop both controllers, even if a step failed.
+        for name, controller in (("training", training), ("smoke", smoke)):
+            if controller is not None:
+                try:
+                    controller.stop()
+                    print(f"Stopped {name} controller.")
+                except Exception as error:  # noqa: BLE001 - best-effort cleanup
+                    print(f"Failed to stop {name} controller: {error!r}")
 
 
 if __name__ == "__main__":
