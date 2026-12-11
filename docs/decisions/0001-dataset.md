@@ -179,4 +179,6 @@ is stored in `dataset/configs/vizdoom.yaml`.
 ## Future weeks
 
 More scenes, appearance randomisation, and optional depth are reserved for
-Weeks 2–4 and are out of scope for Week 1.
+Weeks 2–4 and are out of scope for Week 1. The planned upgrade to photoreal
+Habitat + HM3D data is tracked in
+[`0002-dataset-upgrade.md`](0002-dataset-upgrade.md).
