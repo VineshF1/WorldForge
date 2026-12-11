@@ -1,0 +1,16 @@
+env_id: AI2-THOR/FloorPlan_Train1_1
+scene: FloorPlan_Train1_1
+smoke_scene: FloorPlan10
+fps: 10
+frame_size: [128, 128]
+grid_size: 0.25
+rotate_degrees: 30
+action_map:
+  NOOP: Pass
+  MOVE_FORWARD: MoveAhead
+  MOVE_BACKWARD: MoveBack
+  TURN_LEFT: RotateLeft
+  TURN_RIGHT: RotateRight
+  PICK_OBJECT: PickupObject
+  STOP: end_episode
+  RESET: controller.reset()
