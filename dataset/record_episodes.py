@@ -12,8 +12,9 @@ frontend control and is never recorded.
 
 Determinism comes from the fixed pose plus a seeded ``random.Random``. AI2-THOR
 does not accept a seed. The default scene is the RoboTHOR apartment
-``FloorPlan_Train1_1``; the start pose is an open corridor found by probing its
-reachable positions, so a 60-step random episode does not sit against a wall.
+``FloorPlan_Train1_1``; the start pose is an open room found by probing its
+reachable positions, with pickupables in view, so a 60-step random episode does
+not sit against a wall and picks are not all invisible no-ops.
 
 Run from the repository root (headless Linux needs Xvfb; on Windows use the
 Linux Docker image in ``dataset/docker/ai2thor.Dockerfile``)::
@@ -49,9 +50,11 @@ CANONICAL_ACTIONS = (
 
 DEFAULT_SCENE = "FloorPlan_Train1_1"
 
-# Open corridor pose in FloorPlan_Train1_1, found by counting reachable
-# positions around candidate cells. yaw=270 faces along the corridor (-x).
-START_POSITION = {"x": 5.25, "y": 0.9009993076324463, "z": -2.75}
+# Open room pose in FloorPlan_Train1_1, found by probing reachable positions
+# for open space plus visible pickupables. yaw=270 faces the table, keeps
+# forward/backward movement open, and puts several pickupables in reach so
+# PICK_OBJECT can actually succeed instead of being an invisible no-op.
+START_POSITION = {"x": 3.0, "y": 0.9009993076324463, "z": -2.25}
 START_ROTATION = {"x": 0.0, "y": 270.0, "z": 0.0}
 
 POSITION_TOLERANCE = 1e-3
@@ -158,8 +161,14 @@ def create_controller(
         raise
 
 
-def find_pickable(event):
-    """Return the nearest visible pickupable object, else the nearest one."""
+def find_pick_target(event):
+    """Return a real objectId for PickupObject.
+
+    Prefer the nearest visible pickupable, then the nearest visible object. If
+    the camera currently sees nothing, fall back to the nearest object so a
+    real objectId is still passed; AI2-THOR turns that into a failed no-op and
+    the frame is unchanged.
+    """
     agent = event.metadata["agent"]["position"]
 
     def distance(obj) -> float:
@@ -168,13 +177,16 @@ def find_pickable(event):
             position["z"] - agent["z"]
         ) ** 2
 
-    candidates = [
-        obj for obj in event.metadata.get("objects", []) if obj.get("pickupable")
-    ]
-    if not candidates:
-        return None
-    visible = [obj for obj in candidates if obj.get("visible")]
-    return min(visible or candidates, key=distance)
+    objects = event.metadata.get("objects", [])
+    visible = [obj for obj in objects if obj.get("visible")]
+    visible_pickupables = [obj for obj in visible if obj.get("pickupable")]
+    if visible_pickupables:
+        return min(visible_pickupables, key=distance)
+    if visible:
+        return min(visible, key=distance)
+    if objects:
+        return min(objects, key=distance)
+    return None
 
 
 def step_kwargs(
@@ -188,9 +200,9 @@ def step_kwargs(
     if canonical in ("TURN_LEFT", "TURN_RIGHT"):
         return {"degrees": rotate_degrees}
     if canonical == "PICK_OBJECT":
-        target = find_pickable(event)
+        target = find_pick_target(event)
         if target is None:
-            raise RuntimeError("PICK_OBJECT sampled but no pickupable object exists")
+            raise RuntimeError("PICK_OBJECT sampled but no object exists")
         return {"objectId": target["objectId"]}
     return {}
 
@@ -241,14 +253,10 @@ def record_episode(
     episode_dir = out / episode_id
     frames_dir = episode_dir / "frames"
 
-    # Replace the previous recording so a shorter rerun cannot leave stale
-    # frames behind and make the frame/action counts disagree.
-    if episode_dir.exists():
-        shutil.rmtree(episode_dir)
-    frames_dir.mkdir(parents=True)
-
     controller = None
     try:
+        # Start the engine before touching an existing recording: a failed
+        # startup must not destroy the previous valid episode.
         controller, event = create_controller(
             scene=scene,
             width=width,
@@ -256,6 +264,12 @@ def record_episode(
             grid_size=grid_size,
             controller_class=controller_factory,
         )
+
+        # Replace the previous recording so a shorter rerun cannot leave stale
+        # frames behind and make the frame/action counts disagree.
+        if episode_dir.exists():
+            shutil.rmtree(episode_dir)
+        frames_dir.mkdir(parents=True)
         save_frame(event.frame, frames_dir / "000000.png", width, height)
         actions = [{"frame": 0, "action": "RESET"}]
 
