@@ -1,12 +1,25 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.config import get_settings
+from backend.app.signaling import (
+    OfferRequest,
+    close_all_peer_connections,
+    handle_offer,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    await close_all_peer_connections()
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title=settings.app_name, version=settings.version)
+    app = FastAPI(title=settings.app_name, version=settings.version, lifespan=lifespan)
 
     app.add_middleware(
         CORSMiddleware,
@@ -31,6 +44,13 @@ def create_app() -> FastAPI:
             "video_fps": 10,
             "frame_size": [640, 480],
         }
+
+    @app.post("/offer")
+    async def offer(request: OfferRequest) -> dict[str, str]:
+        try:
+            return await handle_offer(request)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return app
 
