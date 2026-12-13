@@ -1,72 +1,74 @@
-
-import './App.css'
+﻿import './App.css'
 import WorldCanvas from './components/WorldCanvas'
-import { useKeyboardActions } from './hooks/useKeyboardActions'
+import { actionLabel, useKeyboardActions } from './hooks/useKeyboardActions'
+
+const KEY_LEGEND = [
+  { keys: 'W ↑', label: 'Forward' },
+  { keys: 'S ↓', label: 'Back' },
+  { keys: 'A ←', label: 'Turn left' },
+  { keys: 'D →', label: 'Turn right' },
+  { keys: 'E', label: 'Pick object' },
+  { keys: 'Esc', label: 'Stop' },
+  { keys: 'R', label: 'Reset' },
+]
 
 function App() {
   const { lastAction, seq } = useKeyboardActions()
 
   return (
-    <main className="worldforge">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">W</div>
-          <h1>WorldForge — Action-Conditioned World Model</h1>
-        </div>
+    <main className="app">
+      <header className="masthead">
+        <h1
+          className="wordmark"
+          aria-label="WorldForge - Action-Conditioned World Model"
+        >
+          <span>WorldForge -</span>
+          <span className="wordmark-sub"> Action-Conditioned World Model</span>
+        </h1>
+        <p className="connection" data-state="disconnected">
+          <span className="connection-dot" aria-hidden="true" />
+          disconnected
+        </p>
       </header>
 
-      <section className="workspace">
-        <div className="simulation-panel">
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">SIMULATION VIEWPORT</span>
-              <h2>World Simulation</h2>
+      <div className="layout">
+        <WorldCanvas />
+
+        <aside className="rail">
+          <section className="readout">
+            <p className="readout-label">Current action</p>
+            <p
+              className="action"
+              data-active={lastAction !== 'NOOP'}
+              aria-live="polite"
+            >
+              {actionLabel(lastAction)}
+            </p>
+          </section>
+
+          <dl className="status" aria-label="Stream status">
+            <div className="status-row">
+              <dt>Sequence</dt>
+              <dd>{seq}</dd>
             </div>
-          </div>
-
-          <WorldCanvas lastAction={lastAction} seq={seq} />
-        </div>
-
-        <aside className="control-panel">
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">SYSTEM MONITOR</span>
-              <h2>Simulation Status</h2>
+            <div className="status-row">
+              <dt>Stream</dt>
+              <dd>waiting</dd>
             </div>
-          </div>
+          </dl>
 
-          <div className="action-card">
-            <span className="eyebrow">CURRENT ACTION</span>
-            <strong className="action">{lastAction}</strong>
-          </div>
-
-          <div className="status-list">
-            <div className="status-item">
-              <span>Connection</span>
-              <strong>disconnected</strong>
-            </div>
-
-            <div className="status-item">
-              <span>FPS</span>
-              <strong>—</strong>
-            </div>
-
-            <div className="status-item">
-              <span>Latency</span>
-              <strong>—</strong>
-            </div>
-
-            <div className="status-item">
-              <span>Sequence</span>
-              <strong>{seq}</strong>
-            </div>
-          </div>
+          <dl className="legend" aria-label="Keyboard controls">
+            {KEY_LEGEND.map(({ keys, label }) => (
+              <div className="legend-item" key={label}>
+                <dt>
+                  <kbd>{keys}</kbd>
+                </dt>
+                <dd>{label}</dd>
+              </div>
+            ))}
+          </dl>
         </aside>
-      </section>
-
-      <footer className="footer">
-        <span>Week 1 sandbox</span>
-      </footer>
+      </div>
     </main>
   )
 }

@@ -9,7 +9,7 @@ describe('WorldForge Dashboard', () => {
 
     expect(
       screen.getByRole('heading', {
-        name: 'WorldForge — Action-Conditioned World Model',
+        name: 'WorldForge - Action-Conditioned World Model',
       }),
     ).toBeInTheDocument()
   })
@@ -20,24 +20,21 @@ describe('WorldForge Dashboard', () => {
     expect(screen.getByText('Waiting for stream')).toBeInTheDocument()
   })
 
-  it('displays the current action and sequence', () => {
+  it('displays the current action, sequence and stream status', () => {
     render(<App />)
 
-    expect(screen.getByText('NOOP')).toBeInTheDocument()
-    expect(screen.getByText('Sequence: 0')).toBeInTheDocument()
+    expect(screen.getByText('NONE')).toBeInTheDocument()
+    expect(screen.getByText('Current action')).toBeInTheDocument()
+    expect(screen.getByText('Sequence')).toBeInTheDocument()
+    expect(screen.getByText('Stream')).toBeInTheDocument()
+    expect(screen.getByText('waiting')).toBeInTheDocument()
   })
 
-  it('displays the required connection status', () => {
+  it('displays the required connection status and telemetry', () => {
     render(<App />)
 
     expect(screen.getByText('disconnected')).toBeInTheDocument()
-    expect(screen.getByText('FPS')).toBeInTheDocument()
-    expect(screen.getByText('Latency')).toBeInTheDocument()
-  })
-
-  it('displays the Week 1 sandbox footer', () => {
-    render(<App />)
-
-    expect(screen.getByText('Week 1 sandbox')).toBeInTheDocument()
+    expect(screen.getByText('fps')).toBeInTheDocument()
+    expect(screen.getByText('latency')).toBeInTheDocument()
   })
 })
