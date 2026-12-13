@@ -1,0 +1,39 @@
+{
+  "version": "1.0",
+  "source": {
+    "env_id": "AI2-THOR/FloorPlan_Train1_1",
+    "policy": "random",
+    "seed": 0
+  },
+  "fps": 10,
+  "frame_size": [
+    128,
+    128
+  ],
+  "action_space": [
+    "NOOP",
+    "MOVE_FORWARD",
+    "MOVE_BACKWARD",
+    "TURN_LEFT",
+    "TURN_RIGHT",
+    "PICK_OBJECT",
+    "STOP",
+    "RESET"
+  ],
+  "episodes": [
+    {
+      "id": "ep_0001",
+      "dir": "ep_0001",
+      "num_frames": 60,
+      "num_actions": 60,
+      "actions_sha256": "d7cd348ca8dc4762e7dddcda91231f964ec37dd0643cf362aff8da20be2796c8"
+    },
+    {
+      "id": "ep_0002",
+      "dir": "ep_0002",
+      "num_frames": 60,
+      "num_actions": 60,
+      "actions_sha256": "2eb8d47bbd7f96c48d06ca9acd72c607729278dfd8173e543e43e20f32bf18aa"
+    }
+  ]
+}
