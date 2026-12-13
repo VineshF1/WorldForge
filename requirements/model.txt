@@ -1,0 +1,9 @@
+torch
+torchvision
+diffusers
+transformers
+accelerate
+safetensors
+scikit-image
+numpy
+pillow
