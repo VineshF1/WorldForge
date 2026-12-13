@@ -1,12 +1,12 @@
 # WorldForge Frontend
 
-The frontend for **WorldForge — Action-Conditioned World Model**, an interactive interface for the WorldForge simulation.
+The frontend for **WorldForge - Action-Conditioned Generative World Model Simulator**, an interactive interface for the WorldForge simulation.
 
 ## Requirements
 
-- Node.js
+- Node.js 20.19+ or 22.12+
 - npm
-- Python backend (for future signaling and simulation integration)
+- Python backend for the WebRTC signaling server
 
 ## Installation
 
@@ -26,7 +26,7 @@ Configure the signaling server URL:
 VITE_SIGNALING_URL=http://127.0.0.1:8000
 ```
 
-See `.env.example` for the template.
+See `.env.example` for the template. The signaling client is not wired into the dashboard yet, so nothing reads this variable today; it is reserved for the connection work and matches the backend port contract.
 
 ## Development
 
@@ -69,11 +69,11 @@ npx tsc --noEmit
 ## Current Features
 
 - WorldForge simulation dashboard
-- 16:9 simulation viewport placeholder
+- Full-height simulation viewport placeholder
 - Keyboard action handling
-- Current action and sequence display
-- Simulation connection status
-- FPS and latency status placeholders
+- Current action readout and sequence counter
+- Stream status group
+- Connection lamp and fps/latency placeholders
 
 ## Keyboard Controls
 
@@ -83,13 +83,13 @@ npx tsc --noEmit
 | S / Arrow Down | MOVE_BACKWARD |
 | A / Arrow Left | TURN_LEFT |
 | D / Arrow Right | TURN_RIGHT |
-| Q | PICK_OBJECT |
+| E | PICK_OBJECT |
 | Escape | STOP |
 | R | RESET |
 
 ## Current Development Status
 
-The simulation viewport currently displays a placeholder. WebRTC signaling and live simulation streaming are not yet implemented in this frontend.
+The viewport still shows a placeholder. The backend accepts `POST /offer` and streams a 640x480 dummy video track at 10 FPS, but the dashboard does not attach to it yet: the connection lamp stays `disconnected` and the stream row reads `waiting` until the WebRTC client lands.
 
 ---
 
