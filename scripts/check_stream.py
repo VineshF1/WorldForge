@@ -42,7 +42,8 @@ async def run() -> int:
             print("FAIL: answered session has no video receiver")
             return 1
 
-        started = time.monotonic()
+        first_at = 0.0
+        last_at = 0.0
         frame = None
         for index in range(FRAMES):
             try:
@@ -50,8 +51,11 @@ async def run() -> int:
             except TimeoutError:
                 print(f"FAIL: no frame {index} within {TIMEOUT:.0f}s")
                 return 1
+            last_at = time.monotonic()
+            if index == 0:
+                first_at = last_at
 
-        elapsed = time.monotonic() - started
+        span = last_at - first_at
         if frame is None:
             print("FAIL: no frames received")
             return 1
@@ -60,9 +64,10 @@ async def run() -> int:
         path = OUTPUT / f"frame_{FRAMES - 1:03d}.png"
         frame.to_image().save(path)
 
+        rate = (FRAMES - 1) / span if span > 0 else 0.0
         print(
             f"PASS: frames={FRAMES} resolution={frame.width}x{frame.height} "
-            f"elapsed={elapsed:.2f}s rate={FRAMES / elapsed:.1f}fps"
+            f"span={span:.2f}s rate={rate:.1f}fps"
         )
         print(f"saved {path}")
         return 0

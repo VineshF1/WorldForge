@@ -37,7 +37,7 @@ class DummyVideoTrack(VideoStreamTrack):
         super().__init__()
         self._stopped = False
         self._index = 0
-        self._started = time.monotonic()
+        self._started: float | None = None
 
     def stop(self) -> None:
         self._stopped = True
@@ -45,6 +45,11 @@ class DummyVideoTrack(VideoStreamTrack):
     async def recv(self) -> VideoFrame:
         if self._stopped:
             raise MediaStreamError
+
+        # Start the clock on the first frame, not on construction: a slow
+        # negotiation would otherwise make the track burst to catch up.
+        if self._started is None:
+            self._started = time.monotonic()
 
         # Sleep to an absolute deadline so the rate does not drift frame to frame.
         delay = self._started + self._index / FPS - time.monotonic()
