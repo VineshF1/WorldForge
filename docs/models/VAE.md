@@ -105,6 +105,24 @@ Run from the repository root with `.venv` active (or via `.\.venv\Scripts\...`):
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/check_env.py
+.\.venv\Scripts\python.exe -m scripts.check_vae
+.\.venv\Scripts\python.exe -m models.vae.roundtrip --frame dataset/raw/ep_0001/frames/000000.png --out models/vae/outputs/roundtrip.png
 .\.venv\Scripts\python.exe -m pytest models/vae/tests -q
-.\.venv\Scripts\ruff.exe check models scripts/check_env.py
+.\.venv\Scripts\ruff.exe check models scripts/check_env.py scripts/check_vae.py
 ```
+
+## 6. Day 3 Round-Trip Reconstruction Metrics
+
+Measured locally on CPU (`Intel64 Family 6 Model 142 Stepping 10, GenuineIntel`, `torch==2.15.0+cpu`, `stabilityai/sd-vae-ft-mse`, `float32`, `data_range=2.0` in `[-1, 1]` float space):
+
+- **Exact command**:
+  ```powershell
+  python -m models.vae.roundtrip --frame dataset/raw/ep_0001/frames/000000.png --out models/vae/outputs/roundtrip.png
+  ```
+- **Input**: synthetic `128x128` RGB gradient (fallback triggered because `dataset/raw/ep_0001/frames/000000.png` was not present locally)
+- **Latent shape**: `(1, 4, 16, 16)`
+- **Encode time**: `1054.86 ms`
+- **Decode time**: `2347.49 ms`
+- **PSNR**: `37.1806 dB`
+- **SSIM**: `0.976895`
+- **Visual output**: `models/vae/outputs/roundtrip.png` (`original | reconstructed | abs diff`)
