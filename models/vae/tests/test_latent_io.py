@@ -265,3 +265,62 @@ def test_failed_overwrite_preserves_existing_file(tmp_path: Path) -> None:
 def test_load_missing_file_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_latents(tmp_path / "does_not_exist.npz")
+
+
+def test_out_of_range_frame_indices_raises(tmp_path: Path) -> None:
+    sample = _make_sample(num_frames=6)
+    out_path = tmp_path / "bad_frame_indices.npz"
+    bad_frames = np.array([99, 98, 97, 96, 95, 94], dtype=np.int64)
+
+    with pytest.raises(ValueError, match="frame_indices must be 0..T-1"):
+        save_latents(
+            out_path,
+            sample["latents"],
+            sample["actions"],
+            bad_frames,
+            sample["latent_scale"],
+            sample["vae_model"],
+            sample["source_episode"],
+        )
+
+    np.savez(
+        out_path,
+        latents=sample["latents"],
+        actions=sample["actions"],
+        frame_indices=bad_frames,
+        latent_scale=np.float32(0.18215),
+        vae_model=np.asarray("stabilityai/sd-vae-ft-mse", dtype=np.str_),
+        source_episode=np.asarray("ep_0001", dtype=np.str_),
+    )
+    with pytest.raises(ValueError, match="frame_indices must be 0..T-1"):
+        load_latents(out_path)
+
+
+@pytest.mark.parametrize("bad_action", [-1, 8, 99])
+def test_out_of_range_actions_raises(tmp_path: Path, bad_action: int) -> None:
+    sample = _make_sample(num_frames=4)
+    out_path = tmp_path / "bad_actions.npz"
+    bad_actions = np.array([0, 1, bad_action, 2], dtype=np.int64)
+
+    with pytest.raises(ValueError, match="actions must be canonical indices in 0..7"):
+        save_latents(
+            out_path,
+            sample["latents"],
+            bad_actions,
+            sample["frame_indices"],
+            sample["latent_scale"],
+            sample["vae_model"],
+            sample["source_episode"],
+        )
+
+    np.savez(
+        out_path,
+        latents=sample["latents"],
+        actions=bad_actions,
+        frame_indices=sample["frame_indices"],
+        latent_scale=np.float32(0.18215),
+        vae_model=np.asarray("stabilityai/sd-vae-ft-mse", dtype=np.str_),
+        source_episode=np.asarray("ep_0001", dtype=np.str_),
+    )
+    with pytest.raises(ValueError, match="actions must be canonical indices in 0..7"):
+        load_latents(out_path)

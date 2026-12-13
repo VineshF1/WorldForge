@@ -120,6 +120,10 @@ def _validate_payload(
             f"actions.shape[0]={actions_arr.shape[0]}, "
             f"frame_indices.shape[0]={frame_indices_arr.shape[0]}"
         )
+    if not np.array_equal(frame_indices_arr, np.arange(latents_arr.shape[0], dtype=np.int64)):
+        raise ValueError("frame_indices must be 0..T-1")
+    if np.any((actions_arr < 0) | (actions_arr > 7)):
+        raise ValueError("actions must be canonical indices in 0..7")
 
     scale_arr = _coerce_latent_scale(latent_scale)
     vae_model_str = _coerce_scalar_str("vae_model", vae_model)
