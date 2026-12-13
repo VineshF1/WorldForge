@@ -1,26 +1,19 @@
-
-import type { Action } from '../hooks/useKeyboardActions'
-
-interface WorldCanvasProps {
-  lastAction: Action
-  seq: number
-}
-
-function WorldCanvas({ lastAction, seq }: WorldCanvasProps) {
+﻿function WorldCanvas() {
   return (
-    <section
-      className="world-canvas"
-      aria-label="World simulation canvas"
-    >
-      <div className="canvas-stage">
-        <div className="canvas-placeholder">
-          <p>Waiting for stream</p>
+    <section className="stage" aria-label="World simulation canvas">
+      <div className="stage-frame">
+        <div className="stage-overlay">
+          <span className="metric">
+            <span>fps</span>
+            <span className="metric-value">--</span>
+          </span>
+          <span className="metric">
+            <span>latency</span>
+            <span className="metric-value">--</span>
+          </span>
         </div>
-      </div>
 
-      <div className="canvas-status">
-        <span>Last action: {lastAction}</span>
-        <span>Sequence: {seq}</span>
+        <p className="stage-placeholder">Waiting for stream</p>
       </div>
     </section>
   )

@@ -13,7 +13,7 @@ describe('useKeyboardActions', () => {
     ['ArrowLeft', 'TURN_LEFT'],
     ['d', 'TURN_RIGHT'],
     ['ArrowRight', 'TURN_RIGHT'],
-    ['q', 'PICK_OBJECT'],
+    ['e', 'PICK_OBJECT'],
     ['Escape', 'STOP'],
     ['r', 'RESET'],
   ])('maps %s to %s', (key, expectedAction) => {
@@ -96,6 +96,49 @@ describe('useKeyboardActions', () => {
     expect(result.current.seq).toBe(0)
   })
 
+  it('shows none again when the key is released', () => {
+    const { result } = renderHook(() => useKeyboardActions())
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }))
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' }))
+    })
+
+    expect(result.current.lastAction).toBe('NOOP')
+    expect(result.current.seq).toBe(1)
+  })
+
+  it('falls back to a mapped key that is still held', () => {
+    const { result } = renderHook(() => useKeyboardActions())
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd' }))
+    })
+
+    expect(result.current.lastAction).toBe('TURN_RIGHT')
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'd' }))
+    })
+
+    expect(result.current.lastAction).toBe('MOVE_FORWARD')
+  })
+
+  it('clears the action when the window loses focus', () => {
+    const { result } = renderHook(() => useKeyboardActions())
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }))
+    })
+
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+    })
+
+    expect(result.current.lastAction).toBe('NOOP')
+  })
+
   it('removes the keyboard listener when unmounted', () => {
     const removeListener = vi.spyOn(window, 'removeEventListener')
     const { unmount } = renderHook(() => useKeyboardActions())
@@ -106,6 +149,8 @@ describe('useKeyboardActions', () => {
       'keydown',
       expect.any(Function),
     )
+    expect(removeListener).toHaveBeenCalledWith('keyup', expect.any(Function))
+    expect(removeListener).toHaveBeenCalledWith('blur', expect.any(Function))
 
     removeListener.mockRestore()
   })
