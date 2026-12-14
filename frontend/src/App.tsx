@@ -1,6 +1,7 @@
 ﻿import './App.css'
 import WorldCanvas from './components/WorldCanvas'
 import { actionLabel, useKeyboardActions } from './hooks/useKeyboardActions'
+import { useWebRTC } from './hooks/useWebRTC'
 
 const KEY_LEGEND = [
   { keys: 'W ↑', label: 'Forward' },
@@ -14,6 +15,9 @@ const KEY_LEGEND = [
 
 function App() {
   const { lastAction, seq } = useKeyboardActions()
+  const { connectionStatus, stream, latency, error } = useWebRTC()
+
+  const streamStatus = stream ? 'receiving' : 'waiting'
 
   return (
     <main className="app">
@@ -25,14 +29,15 @@ function App() {
           <span>WorldForge -</span>
           <span className="wordmark-sub"> Action-Conditioned World Model</span>
         </h1>
-        <p className="connection" data-state="disconnected">
+
+        <p className="connection" data-state={connectionStatus}>
           <span className="connection-dot" aria-hidden="true" />
-          disconnected
+          {connectionStatus}
         </p>
       </header>
 
       <div className="layout">
-        <WorldCanvas />
+        <WorldCanvas stream={stream} latency={latency} />
 
         <aside className="rail">
           <section className="readout">
@@ -53,7 +58,7 @@ function App() {
             </div>
             <div className="status-row">
               <dt>Stream</dt>
-              <dd>waiting</dd>
+              <dd>{streamStatus}</dd>
             </div>
           </dl>
 
@@ -67,6 +72,12 @@ function App() {
               </div>
             ))}
           </dl>
+
+          {error && (
+            <p role="alert" className="readout-label">
+              Connection error: {error}
+            </p>
+          )}
         </aside>
       </div>
     </main>
