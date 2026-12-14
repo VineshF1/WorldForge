@@ -6,7 +6,7 @@ frame_size: [128, 128]
 grid_size: 0.25
 rotate_degrees: 30
 action_map:
-  NONE: Pass
+  NOOP: Pass
   MOVE_FORWARD: MoveAhead
   MOVE_BACKWARD: MoveBack
   TURN_LEFT: RotateLeft

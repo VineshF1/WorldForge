@@ -30,7 +30,7 @@ def test_ai2thor_recording_fields() -> None:
 def test_ai2thor_action_map_is_complete() -> None:
     config = load_config("ai2thor.yaml")
     assert config["action_map"] == {
-        "NONE": "Pass",
+        "NOOP": "Pass",
         "MOVE_FORWARD": "MoveAhead",
         "MOVE_BACKWARD": "MoveBack",
         "TURN_LEFT": "RotateLeft",
@@ -48,7 +48,7 @@ def test_vizdoom_fallback_mapping() -> None:
     assert config["fps"] == 10
     assert config["frame_size"] == [128, 128]
     assert config["action_map"] == {
-        "NONE": [],
+        "NOOP": [],
         "MOVE_FORWARD": ["MOVE_FORWARD"],
         "MOVE_BACKWARD": ["MOVE_BACKWARD"],
         "TURN_LEFT": ["TURN_LEFT"],
