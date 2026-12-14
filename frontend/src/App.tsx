@@ -1,5 +1,6 @@
-﻿import './App.css'
-import WorldCanvas from './components/WorldCanvas'
+﻿
+import './App.css'
+import VideoStage from './components/VideoStage'
 import { actionLabel, useKeyboardActions } from './hooks/useKeyboardActions'
 import { useWebRTC } from './hooks/useWebRTC'
 
@@ -14,8 +15,17 @@ const KEY_LEGEND = [
 ]
 
 function App() {
-  const { lastAction, seq } = useKeyboardActions()
-  const { connectionStatus, stream, latency, error } = useWebRTC()
+  const { lastAction, seq, reset } = useKeyboardActions()
+
+  const {
+    connectionStatus,
+    stream,
+    dataChannel,
+    latency,
+    error,
+    connect,
+    disconnect,
+  } = useWebRTC()
 
   const streamStatus = stream ? 'receiving' : 'waiting'
 
@@ -37,7 +47,17 @@ function App() {
       </header>
 
       <div className="layout">
-        <WorldCanvas stream={stream} latency={latency} />
+        <VideoStage
+          stream={stream}
+          connectionStatus={connectionStatus}
+          dataChannel={dataChannel}
+          latency={latency}
+          error={error}
+          seq={seq}
+          connect={connect}
+          disconnect={disconnect}
+          onReset={reset}
+        />
 
         <aside className="rail">
           <section className="readout">
@@ -72,12 +92,6 @@ function App() {
               </div>
             ))}
           </dl>
-
-          {error && (
-            <p role="alert" className="readout-label">
-              Connection error: {error}
-            </p>
-          )}
         </aside>
       </div>
     </main>

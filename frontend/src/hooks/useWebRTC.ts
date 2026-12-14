@@ -1,4 +1,5 @@
-﻿import { useCallback, useEffect, useRef, useState } from 'react'
+﻿
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getBackendConfig, sendOffer } from '../services/signaling'
 
 export type ConnectionStatus =
@@ -27,25 +28,19 @@ function waitForIceGathering(peer: RTCPeerConnection): Promise<void> {
 
     const cleanup = () => {
       window.clearTimeout(timeout)
-      peer.removeEventListener(
-        'icegatheringstatechange',
-        handleStateChange,
-      )
+      peer.removeEventListener('icegatheringstatechange', handleStateChange)
     }
 
-    peer.addEventListener(
-      'icegatheringstatechange',
-      handleStateChange,
-    )
-
+    peer.addEventListener('icegatheringstatechange', handleStateChange)
     handleStateChange()
   })
 }
 
 export function useWebRTC() {
   const [connectionStatus, setConnectionStatus] =
-    useState<ConnectionStatus>('connecting')
+    useState<ConnectionStatus>('disconnected')
   const [stream, setStream] = useState<MediaStream | null>(null)
+  const [dataChannel, setDataChannel] = useState<RTCDataChannel | null>(null)
   const [latency, setLatency] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -53,8 +48,11 @@ export function useWebRTC() {
   const channelRef = useRef<RTCDataChannel | null>(null)
   const pingIntervalRef = useRef<number | null>(null)
   const pendingPings = useRef<Map<number, number>>(new Map())
+  const connectingRef = useRef(false)
 
   const disconnect = useCallback(() => {
+    connectingRef.current = false
+
     if (pingIntervalRef.current !== null) {
       window.clearInterval(pingIntervalRef.current)
       pingIntervalRef.current = null
@@ -72,167 +70,136 @@ export function useWebRTC() {
       pcRef.current = null
     }
 
+    setDataChannel(null)
     setStream(null)
     setLatency(null)
     setConnectionStatus('disconnected')
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
+  const connect = useCallback(async () => {
+    if (connectingRef.current || pcRef.current) return
+
+    connectingRef.current = true
+    setConnectionStatus('connecting')
+    setError(null)
+
     let peer: RTCPeerConnection | null = null
     let channel: RTCDataChannel | null = null
 
-    const connect = async () => {
-      try {
-        setConnectionStatus('connecting')
-        setError(null)
+    try {
+      const config = await getBackendConfig()
 
-        const config = await getBackendConfig()
-        if (cancelled) return
+      if (!connectingRef.current) return
 
-        peer = new RTCPeerConnection()
-        pcRef.current = peer
+      peer = new RTCPeerConnection()
+      pcRef.current = peer
 
-        peer.addTransceiver('video', { direction: 'recvonly' })
+      peer.addTransceiver('video', { direction: 'recvonly' })
 
-        channel = peer.createDataChannel('actions')
-        channelRef.current = channel
+      channel = peer.createDataChannel('actions')
+      channelRef.current = channel
+      setDataChannel(channel)
 
-        peer.ontrack = (event) => {
-          if (cancelled) return
+      peer.ontrack = (event) => {
+        if (!connectingRef.current) return
 
-          const receivedStream =
-            event.streams[0] ?? new MediaStream([event.track])
+        const receivedStream =
+          event.streams[0] ?? new MediaStream([event.track])
 
-          setStream(receivedStream)
+        setStream(receivedStream)
+      }
+
+      peer.onconnectionstatechange = () => {
+        if (!connectingRef.current) return
+
+        if (peer?.connectionState === 'connected') {
+          setConnectionStatus('connected')
+        } else if (peer?.connectionState === 'failed') {
+          setConnectionStatus('failed')
+          setError('WebRTC connection failed')
+        } else if (
+          peer?.connectionState === 'disconnected' ||
+          peer?.connectionState === 'closed'
+        ) {
+          setConnectionStatus('disconnected')
+        }
+      }
+
+      channel.onopen = () => {
+        if (!connectingRef.current) return
+
+        const sendPing = () => {
+          if (channel?.readyState !== 'open') return
+
+          const timestamp = performance.now()
+          pendingPings.current.set(timestamp, timestamp)
+
+          if (pendingPings.current.size > 10) {
+            const oldest = pendingPings.current.keys().next().value
+            if (oldest !== undefined) {
+              pendingPings.current.delete(oldest)
+            }
+          }
+
+          channel.send(JSON.stringify({
+            type: 'ping',
+            t: timestamp,
+          }))
         }
 
-        peer.onconnectionstatechange = () => {
-          if (cancelled || !peer) return
+        sendPing()
+        pingIntervalRef.current = window.setInterval(sendPing, 2000)
+      }
 
-          if (peer.connectionState === 'connected') {
-            setConnectionStatus('connected')
-          } else if (peer.connectionState === 'failed') {
-            setConnectionStatus('failed')
-            setError('WebRTC connection failed')
-          } else if (
-            peer.connectionState === 'disconnected' ||
-            peer.connectionState === 'closed'
+      channel.onmessage = (event) => {
+        if (!connectingRef.current) return
+
+        try {
+          const message: unknown = JSON.parse(event.data)
+
+          if (
+            typeof message === 'object' &&
+            message !== null &&
+            'type' in message &&
+            't' in message &&
+            message.type === 'pong' &&
+            typeof message.t === 'number'
           ) {
-            setConnectionStatus('disconnected')
-          }
-        }
+            const sentAt = pendingPings.current.get(message.t)
 
-        channel.onopen = () => {
-          if (cancelled) return
-
-          const sendPing = () => {
-            if (channel?.readyState !== 'open') return
-
-            const timestamp = performance.now()
-            pendingPings.current.set(timestamp, timestamp)
-
-            // Keep the pending ping collection bounded.
-            if (pendingPings.current.size > 10) {
-              const oldest = pendingPings.current.keys().next().value
-              if (oldest !== undefined) {
-                pendingPings.current.delete(oldest)
-              }
+            if (sentAt !== undefined) {
+              setLatency(Math.round(performance.now() - sentAt))
+              pendingPings.current.delete(message.t)
             }
-
-            channel.send(JSON.stringify({
-              type: 'ping',
-              t: timestamp,
-            }))
           }
-
-          sendPing()
-          pingIntervalRef.current = window.setInterval(sendPing, 2000)
-        }
-
-        channel.onmessage = (event) => {
-          if (cancelled) return
-
-          try {
-            const message: unknown = JSON.parse(event.data)
-
-            if (
-              typeof message === 'object' &&
-              message !== null &&
-              'type' in message &&
-              't' in message &&
-              message.type === 'pong' &&
-              typeof message.t === 'number'
-            ) {
-              const sentAt = pendingPings.current.get(message.t)
-
-              if (sentAt !== undefined) {
-                setLatency(
-                  Math.round(performance.now() - sentAt),
-                )
-                pendingPings.current.delete(message.t)
-              }
-            }
-          } catch {
-            // Ignore invalid JSON messages.
-          }
-        }
-
-        const offer = await peer.createOffer()
-        await peer.setLocalDescription(offer)
-
-        // Wait until all ICE candidates are included in the SDP.
-        await waitForIceGathering(peer)
-
-        if (cancelled || !peer.localDescription) return
-
-        const answer = await sendOffer(config.signaling_url, {
-          sdp: peer.localDescription.sdp ?? '',
-          type: 'offer',
-        })
-
-        if (cancelled) return
-
-        await peer.setRemoteDescription(answer)
-      } catch (cause) {
-        if (cancelled) return
-
-        setConnectionStatus('failed')
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'Unable to connect to backend',
-        )
-
-        if (channel && channel.readyState !== 'closed') {
-          channel.close()
-        }
-
-        if (peer && peer.connectionState !== 'closed') {
-          peer.close()
-        }
-
-        if (pcRef.current === peer) {
-          pcRef.current = null
-        }
-
-        if (channelRef.current === channel) {
-          channelRef.current = null
+        } catch {
+          // Ignore invalid JSON messages.
         }
       }
-    }
 
-    void connect()
+      const offer = await peer.createOffer()
+      await peer.setLocalDescription(offer)
+      await waitForIceGathering(peer)
 
-    return () => {
-      cancelled = true
+      if (!connectingRef.current || !peer.localDescription) return
 
-      if (pingIntervalRef.current !== null) {
-        window.clearInterval(pingIntervalRef.current)
-        pingIntervalRef.current = null
-      }
+      const answer = await sendOffer(config.signaling_url, {
+        sdp: peer.localDescription.sdp ?? '',
+        type: 'offer',
+      })
 
-      pendingPings.current.clear()
+      if (!connectingRef.current) return
+
+      await peer.setRemoteDescription(answer)
+    } catch (cause) {
+      if (!connectingRef.current) return
+
+      setConnectionStatus('failed')
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Unable to connect to backend',
+      )
 
       if (channel && channel.readyState !== 'closed') {
         channel.close()
@@ -242,21 +209,35 @@ export function useWebRTC() {
         peer.close()
       }
 
-      if (pcRef.current === peer) {
-        pcRef.current = null
+      if (pcRef.current === peer) pcRef.current = null
+      if (channelRef.current === channel) channelRef.current = null
+
+      setDataChannel(null)
+      setStream(null)
+      connectingRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      connectingRef.current = false
+
+      if (pingIntervalRef.current !== null) {
+        window.clearInterval(pingIntervalRef.current)
       }
 
-      if (channelRef.current === channel) {
-        channelRef.current = null
-      }
+      if (channelRef.current) channelRef.current.close()
+      if (pcRef.current) pcRef.current.close()
     }
   }, [])
 
   return {
     connectionStatus,
     stream,
+    dataChannel,
     latency,
     error,
+    connect,
     disconnect,
   }
 }

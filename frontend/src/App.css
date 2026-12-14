@@ -118,6 +118,8 @@ body {
   display: flex;
   justify-content: flex-end;
   gap: 18px;
+  z-index: 2;
+pointer-events: none;
 }
 
 .metric {
@@ -336,4 +338,79 @@ kbd {
   height: 100%;
   object-fit: contain;
   background: var(--stage);
+}
+
+/* Day 4: Canvas video stage */
+
+.stage-video-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stage-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--stage);
+  z-index: 1;
+}
+
+.stage-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  pointer-events: none;
+}
+
+.stage-controls button {
+  pointer-events: auto;
+}
+
+.stage-reset {
+  position: absolute;
+  z-index: 3;
+  bottom: 14px;
+  left: 16px;
+}
+
+.stage-controls button:hover,
+.stage-reset:hover {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.stage-controls button:disabled,
+.stage-reset:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.stage-reset {
+  position: absolute;
+  bottom: 14px;
+  left: 16px;
+}
+
+.stage-error {
+  position: absolute;
+  bottom: 52px;
+  left: 16px;
+  right: 16px;
+  margin: 0;
+  padding: 9px 12px;
+  color: var(--ink);
+  background: var(--ground);
+  border: 1px solid var(--signal);
+  font-size: 12px;
 }
