@@ -160,6 +160,62 @@ def test_validate_reports_unknown_action(tmp_path: Path) -> None:
     )
 
 
+def test_build_rejects_non_integer_action_frame(tmp_path: Path) -> None:
+    make_episode(
+        tmp_path,
+        actions=[
+            {"frame": 0, "action": "RESET"},
+            {"frame": 1.0, "action": "NONE"},
+        ],
+        frame_indices=[0, 1],
+    )
+
+    with pytest.raises(ValueError, match=r"actions\[1\]\.frame must be 1"):
+        build_manifest(tmp_path, ENV_ID, FPS, FRAME_SIZE)
+
+
+def test_build_rejects_non_integer_actions_fps(tmp_path: Path) -> None:
+    make_episode(tmp_path, fps=10.0)
+
+    with pytest.raises(ValueError, match="actions.json fps is 10.0"):
+        build_manifest(tmp_path, ENV_ID, FPS, FRAME_SIZE)
+
+
+def test_validate_reports_non_integer_actions_fps(tmp_path: Path) -> None:
+    directory = make_episode(tmp_path)
+    manifest = build_manifest(tmp_path, ENV_ID, FPS, FRAME_SIZE)
+    actions_path = directory / "actions.json"
+    payload = json.loads(actions_path.read_text(encoding="utf-8"))
+    payload["fps"] = 10.0
+    actions_path.write_text(
+        json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+    )
+    manifest["episodes"][0]["actions_sha256"] = sha256_file(actions_path)
+
+    errors = validate_manifest(manifest, tmp_path)
+
+    assert any(
+        "actions.json fps is 10.0, manifest fps is 10" in error
+        for error in errors
+    )
+
+
+def test_extra_action_fields_are_tolerated(tmp_path: Path) -> None:
+    make_episode(
+        tmp_path,
+        actions=[
+            {"frame": 0, "action": "RESET", "t": 0.0},
+            {"frame": 1, "action": "NONE", "t": 0.1},
+            {"frame": 2, "action": "TURN_LEFT", "t": 0.2},
+        ],
+        frame_indices=[0, 1, 2],
+    )
+
+    manifest = build_manifest(tmp_path, ENV_ID, FPS, FRAME_SIZE)
+
+    assert validate_manifest(manifest, tmp_path) == []
+
+
 def test_validate_reports_duplicate_episode_id(tmp_path: Path) -> None:
     make_episode(tmp_path, "ep_0001", dir_name="ep_0001")
     make_episode(tmp_path, "ep_0001", dir_name="ep_0002")

@@ -33,6 +33,10 @@ ACTION_SPACE = (
 )
 
 
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -86,7 +90,7 @@ def load_actions(episode_dir: Path, expected_fps: int) -> dict:
     if not isinstance(episode_id, str) or not episode_id:
         raise ValueError(f"{label}: episode_id must be a non-empty string")
 
-    if payload.get("fps") != expected_fps:
+    if not _is_int(payload.get("fps")) or payload.get("fps") != expected_fps:
         raise ValueError(
             f"{label}: actions.json fps is {payload.get('fps')!r}, "
             f"expected {expected_fps}"
@@ -96,7 +100,13 @@ def load_actions(episode_dir: Path, expected_fps: int) -> dict:
     if not isinstance(actions, list) or not actions:
         raise ValueError(f"{label}: actions must be a non-empty list")
 
-    if actions[0] != {"frame": 0, "action": "RESET"}:
+    first = actions[0]
+    if (
+        not isinstance(first, dict)
+        or not _is_int(first.get("frame"))
+        or first.get("frame") != 0
+        or first.get("action") != "RESET"
+    ):
         raise ValueError(
             f"{label}: actions[0] must be RESET, got {actions[0]!r}"
         )
@@ -105,7 +115,7 @@ def load_actions(episode_dir: Path, expected_fps: int) -> dict:
         if not isinstance(entry, dict):
             raise TypeError(f"{label}: actions[{index}] must be an object")
         frame = entry.get("frame")
-        if isinstance(frame, bool) or frame != index:
+        if not _is_int(frame) or frame != index:
             raise ValueError(
                 f"{label}: actions[{index}].frame must be {index}, got {frame!r}"
             )

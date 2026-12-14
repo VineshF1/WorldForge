@@ -139,7 +139,7 @@ def _validate_episode(
             f"{payload.get('episode_id')!r}"
         )
 
-    if payload.get("fps") != manifest_fps:
+    if not _is_int(payload.get("fps")) or payload.get("fps") != manifest_fps:
         errors.append(
             f"{label}: actions.json fps is {payload.get('fps')!r}, "
             f"manifest fps is {manifest_fps!r}"
@@ -160,7 +160,13 @@ def _validate_episode(
         errors.append(f"{label}: actions list is empty")
         return errors
 
-    if actions[0] != {"frame": 0, "action": "RESET"}:
+    first = actions[0]
+    if (
+        not isinstance(first, dict)
+        or not _is_int(first.get("frame"))
+        or first.get("frame") != 0
+        or first.get("action") != "RESET"
+    ):
         errors.append(f"{label}: actions[0] must be RESET, got {actions[0]!r}")
 
     for position, entry in enumerate(actions):
