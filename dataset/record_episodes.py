@@ -40,7 +40,7 @@ CONFIG_PATH = Path(__file__).resolve().parent / "configs" / "ai2thor.yaml"
 # Canonical actions sampled during an episode. RESET and STOP are never
 # sampled: RESET only labels frame 0, STOP is a frontend control.
 CANONICAL_ACTIONS = (
-    "NOOP",
+    "NONE",
     "MOVE_FORWARD",
     "MOVE_BACKWARD",
     "TURN_LEFT",

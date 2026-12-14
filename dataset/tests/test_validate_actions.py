@@ -180,7 +180,7 @@ def test_frame_indices_must_be_contiguous_and_increasing(
         tmp_path,
         actions=[
             {"frame": 0, "action": "RESET"},
-            {"frame": 2, "action": "NOOP"},
+            {"frame": 2, "action": "NONE"},
             {"frame": 1, "action": "TURN_LEFT"},
         ],
         frame_indices=[0, 1, 2],

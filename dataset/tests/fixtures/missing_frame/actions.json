@@ -3,7 +3,7 @@
   "fps": 10,
   "actions": [
     {"frame": 0, "action": "RESET"},
-    {"frame": 1, "action": "NOOP"},
+    {"frame": 1, "action": "NONE"},
     {"frame": 2, "action": "MOVE_FORWARD"},
     {"frame": 3, "action": "TURN_LEFT"}
   ]

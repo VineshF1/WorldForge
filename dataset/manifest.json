@@ -11,7 +11,7 @@
     128
   ],
   "action_space": [
-    "NOOP",
+    "NONE",
     "MOVE_FORWARD",
     "MOVE_BACKWARD",
     "TURN_LEFT",
@@ -26,14 +26,14 @@
       "dir": "ep_0001",
       "num_frames": 60,
       "num_actions": 60,
-      "actions_sha256": "d7cd348ca8dc4762e7dddcda91231f964ec37dd0643cf362aff8da20be2796c8"
+      "actions_sha256": "a7b4b45669a60736ce0b97c281f541de80e65730479b10a3b52d28f2bc6f91ee"
     },
     {
       "id": "ep_0002",
       "dir": "ep_0002",
       "num_frames": 60,
       "num_actions": 60,
-      "actions_sha256": "2eb8d47bbd7f96c48d06ca9acd72c607729278dfd8173e543e43e20f32bf18aa"
+      "actions_sha256": "55086bd270d203dfb0be4cae8c51d99f2814592d6b037900a3ffadcee83dcd73"
     }
   ]
 }

@@ -25,7 +25,7 @@ FRAME_SIZE = (4, 3)
 def action_list(count: int) -> list[dict]:
     actions = [{"frame": 0, "action": "RESET"}]
     for index in range(1, count):
-        actions.append({"frame": index, "action": "NOOP"})
+        actions.append({"frame": index, "action": "NONE"})
     return actions
 
 

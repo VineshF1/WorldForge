@@ -206,7 +206,7 @@ def test_action_kwargs_match_contract(tmp_path: Path) -> None:
     assert len(engine_calls) == len(actions) - 1
 
     expected = {
-        "NOOP": "Pass",
+        "NONE": "Pass",
         "MOVE_FORWARD": "MoveAhead",
         "MOVE_BACKWARD": "MoveBack",
         "TURN_LEFT": "RotateLeft",

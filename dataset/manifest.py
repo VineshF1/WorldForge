@@ -22,7 +22,7 @@ SOURCE_SEED = 0
 # Frozen by contracts.md section 1. Keep the order: it is also the canonical
 # action index order used by the latent ``actions`` array.
 ACTION_SPACE = (
-    "NOOP",
+    "NONE",
     "MOVE_FORWARD",
     "MOVE_BACKWARD",
     "TURN_LEFT",
