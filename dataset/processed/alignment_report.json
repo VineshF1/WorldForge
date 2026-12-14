@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "manifest": "dataset/manifest.json",
+  "root": "dataset/raw",
+  "summary": {
+    "status": "valid",
+    "episodes": 2,
+    "valid": 2,
+    "invalid": 0,
+    "error_count": 0
+  },
+  "episodes": [
+    {
+      "id": "ep_0001",
+      "dir": "ep_0001",
+      "status": "valid",
+      "num_actions": 60,
+      "num_frames": 60,
+      "errors": []
+    },
+    {
+      "id": "ep_0002",
+      "dir": "ep_0002",
+      "status": "valid",
+      "num_actions": 60,
+      "num_frames": 60,
+      "errors": []
+    }
+  ]
+}
