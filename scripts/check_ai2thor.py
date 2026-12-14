@@ -26,7 +26,7 @@ CONFIG_PATH = ROOT / "dataset" / "configs" / "ai2thor.yaml"
 SMOKE_DIR = ROOT / "dataset" / "raw" / "_smoke"
 
 # Canonical actions exercised in order, using the names from the contract.
-SMOKE_ACTIONS = ["NOOP", "MOVE_FORWARD", "TURN_LEFT", "TURN_RIGHT", "PICK_OBJECT"]
+SMOKE_ACTIONS = ["NONE", "MOVE_FORWARD", "TURN_LEFT", "TURN_RIGHT", "PICK_OBJECT"]
 
 
 def load_config() -> dict:

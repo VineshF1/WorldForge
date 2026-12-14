@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef, useState } from 'react'
 
 export type Action =
-  | 'NOOP'
+  | 'NONE'
   | 'MOVE_FORWARD'
   | 'MOVE_BACKWARD'
   | 'TURN_LEFT'
@@ -24,9 +24,8 @@ const KEY_ACTIONS: Record<string, Action> = {
   r: 'RESET',
 }
 
-// NOOP stays the wire value (contract index 0); the UI just has no word for it.
 export function actionLabel(action: Action): string {
-  return action === 'NOOP' ? 'NONE' : action.replaceAll('_', ' ')
+  return action.replaceAll('_', ' ')
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -41,13 +40,13 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 export function useKeyboardActions() {
-  const [lastAction, setLastAction] = useState<Action>('NOOP')
+  const [lastAction, setLastAction] = useState<Action>('NONE')
   const [seq, setSeq] = useState(0)
   const heldKeys = useRef<string[]>([])
 
   const reset = () => {
     heldKeys.current = []
-    setLastAction('NOOP')
+    setLastAction('NONE')
     setSeq(0)
   }
 
@@ -61,7 +60,7 @@ export function useKeyboardActions() {
     // Several mapped keys can be down at once; show the most recent one still held.
     const showHeld = () => {
       const latestKey = heldKeys.current.at(-1)
-      setLastAction(latestKey ? KEY_ACTIONS[latestKey] : 'NOOP')
+      setLastAction(latestKey ? KEY_ACTIONS[latestKey] : 'NONE')
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -93,7 +92,7 @@ export function useKeyboardActions() {
 
     const handleBlur = () => {
       heldKeys.current = []
-      setLastAction('NOOP')
+      setLastAction('NONE')
     }
 
     window.addEventListener('keydown', handleKeyDown)

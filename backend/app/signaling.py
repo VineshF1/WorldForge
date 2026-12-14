@@ -7,6 +7,7 @@ from aiortc import RTCPeerConnection, RTCSessionDescription
 from aiortc import sdp as aio_sdp
 from pydantic import BaseModel
 
+from .actions import ActionQueue
 from .tracks import DummyVideoTrack
 
 _peer_connections: set[RTCPeerConnection] = set()
@@ -50,11 +51,41 @@ def _pong_for(message: str) -> str | None:
     )
 
 
+def _ack(seq: object, *, accepted: bool, error: str | None = None) -> str:
+    payload: dict[str, object] = {
+        "type": "ack",
+        "seq": seq,
+        "server_t": _server_t(),
+        "accepted": accepted,
+    }
+    if error is not None:
+        payload["error"] = error
+    return json.dumps(payload)
+
+
+def _action_ack(queue: ActionQueue, message: str) -> str | None:
+    """Ack an action message; ``None`` means the message was not for us."""
+    try:
+        payload = json.loads(message)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict) or payload.get("type") != "action":
+        return None
+
+    seq = payload.get("seq")
+    try:
+        queue.submit(payload.get("action"), seq)
+    except (TypeError, ValueError) as exc:
+        return _ack(seq, accepted=False, error=str(exc))
+    return _ack(seq, accepted=True)
+
+
 async def handle_offer(request: OfferRequest) -> dict[str, str]:
     validate_offer_sdp(request.sdp)
 
     pc = RTCPeerConnection()
     track = DummyVideoTrack() if offers_video(request.sdp) else None
+    queue = ActionQueue()
     _peer_connections.add(pc)
 
     @pc.on("connectionstatechange")
@@ -75,6 +106,10 @@ async def handle_offer(request: OfferRequest) -> dict[str, str]:
             pong = _pong_for(message)
             if pong is not None:
                 channel.send(pong)
+                return
+            ack = _action_ack(queue, message)
+            if ack is not None:
+                channel.send(ack)
 
     negotiated = False
     try:

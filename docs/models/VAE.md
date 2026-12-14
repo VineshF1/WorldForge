@@ -35,7 +35,7 @@ Week 1 delivers a verified, reproducible latent encoding pipeline for action-lab
 ### Inputs
 
 - RGB episode frames from `dataset/raw/<episode_id>/frames/000000.png ...` (`128x128` default `frame_size` at `10` FPS, normalized to `[-1, 1]` for SD VAE encoding).
-- Aligned per-frame action log `dataset/raw/<episode_id>/actions.json`, mapped to canonical indices `0..7` (`NOOP`, `MOVE_FORWARD`, `MOVE_BACKWARD`, `TURN_LEFT`, `TURN_RIGHT`, `PICK_OBJECT`, `STOP`, `RESET`).
+- Aligned per-frame action log `dataset/raw/<episode_id>/actions.json`, mapped to canonical indices `0..7` (`NONE`, `MOVE_FORWARD`, `MOVE_BACKWARD`, `TURN_LEFT`, `TURN_RIGHT`, `PICK_OBJECT`, `STOP`, `RESET`).
 
 ### Outputs (`dataset/processed/latents/<episode_id>.npz`)
 
@@ -105,6 +105,24 @@ Run from the repository root with `.venv` active (or via `.\.venv\Scripts\...`):
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/check_env.py
+.\.venv\Scripts\python.exe -m scripts.check_vae
+.\.venv\Scripts\python.exe -m models.vae.roundtrip --frame dataset/raw/ep_0001/frames/000000.png --out models/vae/outputs/roundtrip.png
 .\.venv\Scripts\python.exe -m pytest models/vae/tests -q
-.\.venv\Scripts\ruff.exe check models scripts/check_env.py
+.\.venv\Scripts\ruff.exe check models scripts/check_env.py scripts/check_vae.py
 ```
+
+## 6. Day 3 Round-Trip Reconstruction Metrics
+
+Measured locally on CPU (`Intel64 Family 6 Model 142 Stepping 10, GenuineIntel`, `torch==2.15.0+cpu`, `stabilityai/sd-vae-ft-mse`, `float32`, `data_range=2.0` in `[-1, 1]` float space):
+
+- **Exact command**:
+  ```powershell
+  python -m models.vae.roundtrip --frame dataset/raw/ep_0001/frames/000000.png --out models/vae/outputs/roundtrip.png
+  ```
+- **Input**: synthetic `128x128` RGB gradient (fallback triggered because `dataset/raw/ep_0001/frames/000000.png` was not present locally)
+- **Latent shape**: `(1, 4, 16, 16)`
+- **Encode time**: `1054.86 ms`
+- **Decode time**: `2347.49 ms`
+- **PSNR**: `37.1806 dB`
+- **SSIM**: `0.976895`
+- **Visual output**: `models/vae/outputs/roundtrip.png` (`original | reconstructed | abs diff`)
