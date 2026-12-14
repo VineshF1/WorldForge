@@ -64,7 +64,7 @@ describe('useKeyboardActions', () => {
       )
     })
 
-    expect(result.current.lastAction).toBe('NOOP')
+    expect(result.current.lastAction).toBe('NONE')
     expect(result.current.seq).toBe(0)
 
     input.remove()
@@ -77,7 +77,7 @@ describe('useKeyboardActions', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x' }))
     })
 
-    expect(result.current.lastAction).toBe('NOOP')
+    expect(result.current.lastAction).toBe('NONE')
     expect(result.current.seq).toBe(0)
   })
 
@@ -92,7 +92,7 @@ describe('useKeyboardActions', () => {
       result.current.reset()
     })
 
-    expect(result.current.lastAction).toBe('NOOP')
+    expect(result.current.lastAction).toBe('NONE')
     expect(result.current.seq).toBe(0)
   })
 
@@ -104,7 +104,7 @@ describe('useKeyboardActions', () => {
       window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' }))
     })
 
-    expect(result.current.lastAction).toBe('NOOP')
+    expect(result.current.lastAction).toBe('NONE')
     expect(result.current.seq).toBe(1)
   })
 
@@ -136,7 +136,7 @@ describe('useKeyboardActions', () => {
       window.dispatchEvent(new Event('blur'))
     })
 
-    expect(result.current.lastAction).toBe('NOOP')
+    expect(result.current.lastAction).toBe('NONE')
   })
 
   it('removes the keyboard listener when unmounted', () => {

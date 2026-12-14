@@ -39,7 +39,7 @@ function App() {
             <p className="readout-label">Current action</p>
             <p
               className="action"
-              data-active={lastAction !== 'NOOP'}
+              data-active={lastAction !== 'NONE'}
               aria-live="polite"
             >
               {actionLabel(lastAction)}

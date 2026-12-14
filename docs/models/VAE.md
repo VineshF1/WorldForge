@@ -35,7 +35,7 @@ Week 1 delivers a verified, reproducible latent encoding pipeline for action-lab
 ### Inputs
 
 - RGB episode frames from `dataset/raw/<episode_id>/frames/000000.png ...` (`128x128` default `frame_size` at `10` FPS, normalized to `[-1, 1]` for SD VAE encoding).
-- Aligned per-frame action log `dataset/raw/<episode_id>/actions.json`, mapped to canonical indices `0..7` (`NOOP`, `MOVE_FORWARD`, `MOVE_BACKWARD`, `TURN_LEFT`, `TURN_RIGHT`, `PICK_OBJECT`, `STOP`, `RESET`).
+- Aligned per-frame action log `dataset/raw/<episode_id>/actions.json`, mapped to canonical indices `0..7` (`NONE`, `MOVE_FORWARD`, `MOVE_BACKWARD`, `TURN_LEFT`, `TURN_RIGHT`, `PICK_OBJECT`, `STOP`, `RESET`).
 
 ### Outputs (`dataset/processed/latents/<episode_id>.npz`)
 
