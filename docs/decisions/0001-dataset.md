@@ -133,7 +133,7 @@ Saved smoke frame: dataset/raw/_smoke/smoke_FloorPlan10.png
 Training scene name: FloorPlan_Train1_1
 RoboTHOR scenes available: 75
 Saved training frame: dataset/raw/_smoke/train_FloorPlan_Train1_1.png
-NOOP -> Pass: success=True
+NONE -> Pass: success=True
 MOVE_FORWARD -> MoveAhead: success=True
 TURN_LEFT -> RotateLeft: success=True
 TURN_RIGHT -> RotateRight: success=True
@@ -151,7 +151,7 @@ AI2-THOR controller settings: `width=128`, `height=128`, `gridSize=0.25`,
 
 | Canonical | AI2-THOR action | Parameters |
 |---|---|---|
-| `NOOP` | `Pass` | — |
+| `NONE` | `Pass` | — |
 | `MOVE_FORWARD` | `MoveAhead` | `moveMagnitude: 0.25` |
 | `MOVE_BACKWARD` | `MoveBack` | `moveMagnitude: 0.25` |
 | `TURN_LEFT` | `RotateLeft` | `degrees: 30` |
@@ -164,7 +164,7 @@ ViZDoom `deadly_corridor` fallback:
 
 | Canonical | ViZDoom buttons |
 |---|---|
-| `NOOP` | none |
+| `NONE` | none |
 | `MOVE_FORWARD` | `MOVE_FORWARD` |
 | `MOVE_BACKWARD` | `MOVE_BACKWARD` |
 | `TURN_LEFT` | `TURN_LEFT` |

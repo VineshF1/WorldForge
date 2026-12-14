@@ -52,7 +52,7 @@ it actually supports.
 
 | Canonical | Habitat / HM3D | Plan |
 |---|---|---|
-| `NOOP` | no native no-op | Record the current frame without stepping; document it |
+| `NONE` | no native no-op | Record the current frame without stepping; document it |
 | `MOVE_FORWARD` | `MOVE_FORWARD` | Native; 0.25 m step |
 | `MOVE_BACKWARD` | not in the nav action space | Implement a custom backward action **or** mask it for HM3D episodes |
 | `TURN_LEFT` | `TURN_LEFT` | Native; 30° |
