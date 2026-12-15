@@ -23,6 +23,7 @@ Create a `.env` file inside `frontend/`.
 ```env
 VITE_SIGNALING_URL=http://127.0.0.1:8000
 ```
+See `.env.example` for the template.
 
 The signaling URL defaults to `http://127.0.0.1:8000` if the variable is not configured.
 

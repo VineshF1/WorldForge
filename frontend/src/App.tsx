@@ -2,6 +2,7 @@
 import './App.css'
 import VideoStage from './components/VideoStage'
 import { actionLabel, useKeyboardActions } from './hooks/useKeyboardActions'
+import { useActionChannel } from './hooks/useActionChannel'
 import { useWebRTC } from './hooks/useWebRTC'
 
 const KEY_LEGEND = [
@@ -9,7 +10,7 @@ const KEY_LEGEND = [
   { keys: 'S ↓', label: 'Back' },
   { keys: 'A ←', label: 'Turn left' },
   { keys: 'D →', label: 'Turn right' },
-  { keys: 'Q', label: 'Pick object' },
+  { keys: 'E', label: 'Pick object' },
   { keys: 'Esc', label: 'Stop' },
   { keys: 'R', label: 'Reset' },
 ]
@@ -27,6 +28,16 @@ function App() {
     disconnect,
   } = useWebRTC()
 
+    const {
+    lastAck,
+    avgLatency,
+    sendManualAction,
+  } = useActionChannel(dataChannel, seq, lastAction)
+
+  const handleReset = () => {
+    sendManualAction('RESET', seq + 1)
+    reset()
+  }
   const streamStatus = stream ? 'receiving' : 'waiting'
 
   return (
@@ -50,13 +61,11 @@ function App() {
         <VideoStage
           stream={stream}
           connectionStatus={connectionStatus}
-          dataChannel={dataChannel}
-          latency={latency}
+          latency={avgLatency ?? latency}
           error={error}
-          seq={seq}
           connect={connect}
           disconnect={disconnect}
-          onReset={reset}
+          onReset={handleReset}
         />
 
         <aside className="rail">
@@ -76,6 +85,16 @@ function App() {
               <dt>Sequence</dt>
               <dd>{seq}</dd>
             </div>
+            <div className="status-row">
+  <dt>Last acknowledgement</dt>
+  <dd>
+    {lastAck === null
+      ? 'waiting'
+      : lastAck.accepted
+        ? 'accepted'
+        : 'rejected'}
+  </dd>
+</div>
             <div className="status-row">
               <dt>Stream</dt>
               <dd>{streamStatus}</dd>

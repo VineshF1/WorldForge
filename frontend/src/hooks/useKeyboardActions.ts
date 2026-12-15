@@ -19,7 +19,7 @@ const KEY_ACTIONS: Record<string, Action> = {
   arrowleft: 'TURN_LEFT',
   d: 'TURN_RIGHT',
   arrowright: 'TURN_RIGHT',
-  q: 'PICK_OBJECT',
+  e: 'PICK_OBJECT',
   escape: 'STOP',
   r: 'RESET',
 }

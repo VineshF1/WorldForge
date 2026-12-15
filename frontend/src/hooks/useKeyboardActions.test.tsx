@@ -13,7 +13,7 @@ describe('useKeyboardActions', () => {
     ['ArrowLeft', 'TURN_LEFT'],
     ['d', 'TURN_RIGHT'],
     ['ArrowRight', 'TURN_RIGHT'],
-    ['q', 'PICK_OBJECT'],
+    ['e', 'PICK_OBJECT'],
     ['Escape', 'STOP'],
     ['r', 'RESET'],
   ])('maps %s to %s', (key, expectedAction) => {

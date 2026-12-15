@@ -36,7 +36,7 @@ describe('WorldForge Dashboard', () => {
     expect(screen.getByText('Current action')).toBeInTheDocument()
     expect(screen.getByText('Sequence')).toBeInTheDocument()
     expect(screen.getByText('Stream')).toBeInTheDocument()
-    expect(screen.getByText('waiting')).toBeInTheDocument()
+    expect(screen.getAllByText('waiting')).toHaveLength(2)
   })
 
   it('displays the required connection status and telemetry', () => {

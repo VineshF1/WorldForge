@@ -7,7 +7,6 @@ describe('VideoStage', () => {
   const defaultProps = {
     stream: null,
     connectionStatus: 'disconnected' as const,
-    dataChannel: null,
     latency: null,
     error: null,
     seq: 4,
@@ -50,34 +49,15 @@ describe('VideoStage', () => {
   })
 
  
-  it('sends RESET and disconnects when Reset is clicked', () => {
-    const sendMock = vi.fn()
-
-    const dataChannel = {
-      readyState: 'open',
-      send: sendMock,
-    } as unknown as RTCDataChannel
-
+  it('calls onReset and disconnects when Reset is clicked', () => {
     render(
       <VideoStage
         {...defaultProps}
         connectionStatus="connected"
-        dataChannel={dataChannel}
       />,
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-
-    expect(sendMock).toHaveBeenCalledOnce()
-
-    const sentMessage = JSON.parse(sendMock.mock.calls[0][0])
-
-    expect(sentMessage).toEqual({
-      type: 'action',
-      action: 'RESET',
-      seq: 5,
-      t: expect.any(Number),
-    })
 
     expect(defaultProps.onReset).toHaveBeenCalledOnce()
     expect(defaultProps.disconnect).toHaveBeenCalledOnce()

@@ -1,4 +1,3 @@
-
 import { useEffect, useRef } from 'react'
 import { useCanvasRenderer } from '../hooks/useCanvasRenderer'
 import type { ConnectionStatus } from '../hooks/useWebRTC'
@@ -6,10 +5,8 @@ import type { ConnectionStatus } from '../hooks/useWebRTC'
 interface VideoStageProps {
   stream: MediaStream | null
   connectionStatus: ConnectionStatus
-  dataChannel: RTCDataChannel | null
   latency: number | null
   error: string | null
-  seq: number
   connect: () => Promise<void>
   disconnect: () => void
   onReset: () => void
@@ -18,10 +15,8 @@ interface VideoStageProps {
 function VideoStage({
   stream,
   connectionStatus,
-  dataChannel,
   latency,
   error,
-  seq,
   connect,
   disconnect,
   onReset,
@@ -56,16 +51,7 @@ function VideoStage({
     }
   }, [stream])
 
-  const handleReset = () => {
-    if (dataChannel?.readyState === 'open') {
-      dataChannel.send(JSON.stringify({
-        type: 'action',
-        action: 'RESET',
-        seq: seq + 1,
-        t: performance.now(),
-      }))
-    }
-
+    const handleReset = () => {
     onReset()
     disconnect()
   }
