@@ -182,3 +182,11 @@ More scenes, appearance randomisation, and optional depth are reserved for
 Weeks 2–4 and are out of scope for Week 1. The planned upgrade to photoreal
 Habitat + HM3D data is tracked in
 [`0002-dataset-upgrade.md`](0002-dataset-upgrade.md).
+
+## Week 1 evidence in the repository
+
+2026-12-15: the two Week 1 episodes (`dataset/raw/ep_0001`, `ep_0002`, 60 frames each, 2.9 MB)
+are committed. They are AI2-THOR renders, so redistributing them is allowed, and keeping them
+makes `dataset.validate`, `models.vae.encode_dataset`, and `python -m scripts.check_week1 --data`
+reproducible on any clone. `.gitignore` still ignores `dataset/raw/*`; only these two directories
+are unignored. Later recordings and every HM3D frame stay out of git.

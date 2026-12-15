@@ -1,0 +1,246 @@
+{
+  "episode_id": "ep_0002",
+  "fps": 10,
+  "actions": [
+    {
+      "frame": 0,
+      "action": "RESET"
+    },
+    {
+      "frame": 1,
+      "action": "MOVE_FORWARD"
+    },
+    {
+      "frame": 2,
+      "action": "TURN_RIGHT"
+    },
+    {
+      "frame": 3,
+      "action": "NONE"
+    },
+    {
+      "frame": 4,
+      "action": "MOVE_BACKWARD"
+    },
+    {
+      "frame": 5,
+      "action": "NONE"
+    },
+    {
+      "frame": 6,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 7,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 8,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 9,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 10,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 11,
+      "action": "MOVE_FORWARD"
+    },
+    {
+      "frame": 12,
+      "action": "NONE"
+    },
+    {
+      "frame": 13,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 14,
+      "action": "NONE"
+    },
+    {
+      "frame": 15,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 16,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 17,
+      "action": "TURN_RIGHT"
+    },
+    {
+      "frame": 18,
+      "action": "NONE"
+    },
+    {
+      "frame": 19,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 20,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 21,
+      "action": "MOVE_BACKWARD"
+    },
+    {
+      "frame": 22,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 23,
+      "action": "MOVE_FORWARD"
+    },
+    {
+      "frame": 24,
+      "action": "TURN_RIGHT"
+    },
+    {
+      "frame": 25,
+      "action": "NONE"
+    },
+    {
+      "frame": 26,
+      "action": "MOVE_BACKWARD"
+    },
+    {
+      "frame": 27,
+      "action": "NONE"
+    },
+    {
+      "frame": 28,
+      "action": "NONE"
+    },
+    {
+      "frame": 29,
+      "action": "NONE"
+    },
+    {
+      "frame": 30,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 31,
+      "action": "TURN_RIGHT"
+    },
+    {
+      "frame": 32,
+      "action": "NONE"
+    },
+    {
+      "frame": 33,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 34,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 35,
+      "action": "MOVE_FORWARD"
+    },
+    {
+      "frame": 36,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 37,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 38,
+      "action": "NONE"
+    },
+    {
+      "frame": 39,
+      "action": "TURN_RIGHT"
+    },
+    {
+      "frame": 40,
+      "action": "MOVE_FORWARD"
+    },
+    {
+      "frame": 41,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 42,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 43,
+      "action": "TURN_RIGHT"
+    },
+    {
+      "frame": 44,
+      "action": "MOVE_FORWARD"
+    },
+    {
+      "frame": 45,
+      "action": "MOVE_BACKWARD"
+    },
+    {
+      "frame": 46,
+      "action": "MOVE_FORWARD"
+    },
+    {
+      "frame": 47,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 48,
+      "action": "MOVE_FORWARD"
+    },
+    {
+      "frame": 49,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 50,
+      "action": "MOVE_BACKWARD"
+    },
+    {
+      "frame": 51,
+      "action": "NONE"
+    },
+    {
+      "frame": 52,
+      "action": "TURN_LEFT"
+    },
+    {
+      "frame": 53,
+      "action": "TURN_RIGHT"
+    },
+    {
+      "frame": 54,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 55,
+      "action": "NONE"
+    },
+    {
+      "frame": 56,
+      "action": "MOVE_FORWARD"
+    },
+    {
+      "frame": 57,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 58,
+      "action": "PICK_OBJECT"
+    },
+    {
+      "frame": 59,
+      "action": "MOVE_BACKWARD"
+    }
+  ]
+}

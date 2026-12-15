@@ -16,6 +16,11 @@ frontend/dist/
 # Dataset and model artifacts
 dataset/raw/*
 !dataset/raw/.gitkeep
+# Week 1 evidence only: the two recorded episodes are committed (decision 0001, 2026-12-15).
+!dataset/raw/ep_0001/
+!dataset/raw/ep_0001/**
+!dataset/raw/ep_0002/
+!dataset/raw/ep_0002/**
 dataset/processed/latents/
 dataset/processed/*.npz
 models/checkpoints/
