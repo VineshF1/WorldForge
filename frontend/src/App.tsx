@@ -9,7 +9,7 @@ const KEY_LEGEND = [
   { keys: 'S ↓', label: 'Back' },
   { keys: 'A ←', label: 'Turn left' },
   { keys: 'D →', label: 'Turn right' },
-  { keys: 'E', label: 'Pick object' },
+  { keys: 'Q', label: 'Pick object' },
   { keys: 'Esc', label: 'Stop' },
   { keys: 'R', label: 'Reset' },
 ]
@@ -94,6 +94,10 @@ function App() {
           </dl>
         </aside>
       </div>
+
+      <footer className="app-footer">
+        Week 1 sandbox
+      </footer>
     </main>
   )
 }

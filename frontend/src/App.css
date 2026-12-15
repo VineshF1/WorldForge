@@ -414,3 +414,10 @@ kbd {
   border: 1px solid var(--signal);
   font-size: 12px;
 }
+.app-footer {
+  margin-top: 24px;
+  padding: 16px 0;
+  text-align: center;
+  color: var(--text-muted, #888);
+  font-size: 0.8rem;
+}
