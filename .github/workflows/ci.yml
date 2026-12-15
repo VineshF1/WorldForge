@@ -21,6 +21,8 @@ jobs:
         run: ruff check backend
       - name: Test
         run: python -m pytest backend -q
+      - name: Week 1 layout
+        run: python -m scripts.check_week1 --layout
 
   frontend_check:
     name: Detect frontend
