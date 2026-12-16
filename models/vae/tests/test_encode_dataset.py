@@ -145,12 +145,12 @@ def test_encode_episodes_skip_unless_overwrite(
     out_dir = tmp_path / "latents"
     manifest_path = tmp_path / "manifest.json"
 
-    ep1 = _write_episode_fixture(raw_root, "ep_0001", ["RESET", "NOOP", "MOVE_FORWARD"])
+    ep1 = _write_episode_fixture(raw_root, "ep_0001", ["RESET", "NONE", "MOVE_FORWARD"])
     _write_manifest(
         manifest_path,
         [ep1],
         action_space=[
-            "NOOP",
+            "NONE",
             "MOVE_FORWARD",
             "MOVE_BACKWARD",
             "TURN_LEFT",
