@@ -1,7 +1,9 @@
 ﻿
 import './App.css'
 import VideoStage from './components/VideoStage'
+import StageErrorBoundary from './components/StageErrorBoundary'
 import { actionLabel, useKeyboardActions } from './hooks/useKeyboardActions'
+import { useActionChannel } from './hooks/useActionChannel'
 import { useWebRTC } from './hooks/useWebRTC'
 
 const KEY_LEGEND = [
@@ -27,6 +29,17 @@ function App() {
     disconnect,
   } = useWebRTC()
 
+  const {
+    lastAck,
+    avgLatency,
+    sendManualAction,
+  } = useActionChannel(dataChannel, seq, lastAction)
+
+  const handleReset = () => {
+    sendManualAction('RESET', seq + 1)
+    reset()
+  }
+
   const streamStatus = stream ? 'receiving' : 'waiting'
 
   return (
@@ -37,7 +50,9 @@ function App() {
           aria-label="WorldForge - Action-Conditioned World Model"
         >
           <span>WorldForge -</span>
-          <span className="wordmark-sub"> Action-Conditioned World Model</span>
+          <span className="wordmark-sub">
+            {' '}Action-Conditioned World Model
+          </span>
         </h1>
 
         <p className="connection" data-state={connectionStatus}>
@@ -47,17 +62,18 @@ function App() {
       </header>
 
       <div className="layout">
-        <VideoStage
-          stream={stream}
-          connectionStatus={connectionStatus}
-          dataChannel={dataChannel}
-          latency={latency}
-          error={error}
-          seq={seq}
-          connect={connect}
-          disconnect={disconnect}
-          onReset={reset}
-        />
+        <StageErrorBoundary>
+          <VideoStage
+            stream={stream}
+            connectionStatus={connectionStatus}
+            latency={avgLatency ?? latency}
+            error={error}
+            currentAction={lastAction}
+            connect={connect}
+            disconnect={disconnect}
+            onReset={handleReset}
+          />
+        </StageErrorBoundary>
 
         <aside className="rail">
           <section className="readout">
@@ -76,6 +92,18 @@ function App() {
               <dt>Sequence</dt>
               <dd>{seq}</dd>
             </div>
+
+            <div className="status-row">
+              <dt>Last acknowledgement</dt>
+              <dd>
+                {lastAck === null
+                  ? 'waiting'
+                  : lastAck.accepted
+                    ? 'accepted'
+                    : `rejected: ${lastAck.error || 'unknown error'}`}
+              </dd>
+            </div>
+
             <div className="status-row">
               <dt>Stream</dt>
               <dd>{streamStatus}</dd>
@@ -94,6 +122,10 @@ function App() {
           </dl>
         </aside>
       </div>
+
+      <footer className="app-footer">
+        Week 1 sandbox
+      </footer>
     </main>
   )
 }

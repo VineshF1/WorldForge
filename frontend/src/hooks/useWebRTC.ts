@@ -44,107 +44,55 @@ export function useWebRTC() {
   const [latency, setLatency] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const mediaStreamRef = useRef<MediaStream>(new MediaStream())
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const channelRef = useRef<RTCDataChannel | null>(null)
   const pingIntervalRef = useRef<number | null>(null)
   const pendingPings = useRef<Map<number, number>>(new Map())
   const connectingRef = useRef(false)
 
-  const disconnect = useCallback(() => {
-    connectingRef.current = false
-
+  const clearPingInterval = useCallback(() => {
     if (pingIntervalRef.current !== null) {
       window.clearInterval(pingIntervalRef.current)
       pingIntervalRef.current = null
     }
 
     pendingPings.current.clear()
-
-    if (channelRef.current) {
-      channelRef.current.close()
-      channelRef.current = null
-    }
-
-    if (pcRef.current) {
-      pcRef.current.close()
-      pcRef.current = null
-    }
-
-    setDataChannel(null)
-    setStream(null)
-    setLatency(null)
-    setConnectionStatus('disconnected')
   }, [])
 
-  const connect = useCallback(async () => {
-    if (connectingRef.current || pcRef.current) return
-
-    connectingRef.current = true
-    setConnectionStatus('connecting')
-    setError(null)
-
-    let peer: RTCPeerConnection | null = null
-    let channel: RTCDataChannel | null = null
-
-    try {
-      const config = await getBackendConfig()
-
-      if (!connectingRef.current) return
-
-      peer = new RTCPeerConnection()
-      pcRef.current = peer
-
-      peer.addTransceiver('video', { direction: 'recvonly' })
-
-      channel = peer.createDataChannel('actions')
+  const configureDataChannel = useCallback(
+    (channel: RTCDataChannel) => {
       channelRef.current = channel
       setDataChannel(channel)
-
-      peer.ontrack = (event) => {
-        if (!connectingRef.current) return
-
-        const receivedStream =
-          event.streams[0] ?? new MediaStream([event.track])
-
-        setStream(receivedStream)
-      }
-
-      peer.onconnectionstatechange = () => {
-        if (!connectingRef.current) return
-
-        if (peer?.connectionState === 'connected') {
-          setConnectionStatus('connected')
-        } else if (peer?.connectionState === 'failed') {
-          setConnectionStatus('failed')
-          setError('WebRTC connection failed')
-        } else if (
-          peer?.connectionState === 'disconnected' ||
-          peer?.connectionState === 'closed'
-        ) {
-          setConnectionStatus('disconnected')
-        }
-      }
 
       channel.onopen = () => {
         if (!connectingRef.current) return
 
         const sendPing = () => {
-          if (channel?.readyState !== 'open') return
+          if (
+            !connectingRef.current ||
+            channel.readyState !== 'open'
+          ) {
+            return
+          }
 
           const timestamp = performance.now()
           pendingPings.current.set(timestamp, timestamp)
 
           if (pendingPings.current.size > 10) {
             const oldest = pendingPings.current.keys().next().value
+
             if (oldest !== undefined) {
               pendingPings.current.delete(oldest)
             }
           }
 
-          channel.send(JSON.stringify({
-            type: 'ping',
-            t: timestamp,
-          }))
+          channel.send(
+            JSON.stringify({
+              type: 'ping',
+              t: timestamp,
+            }),
+          )
         }
 
         sendPing()
@@ -176,9 +124,89 @@ export function useWebRTC() {
           // Ignore invalid JSON messages.
         }
       }
+    },
+    [],
+  )
+
+  const disconnect = useCallback(() => {
+    connectingRef.current = false
+
+    clearPingInterval()
+
+    if (channelRef.current) {
+      channelRef.current.close()
+      channelRef.current = null
+    }
+
+    if (pcRef.current) {
+      pcRef.current.close()
+      pcRef.current = null
+    }
+
+    mediaStreamRef.current.getTracks().forEach((track) => {
+      mediaStreamRef.current.removeTrack(track)
+    })
+
+    setDataChannel(null)
+    setStream(null)
+    setLatency(null)
+    setConnectionStatus('disconnected')
+  }, [clearPingInterval])
+
+  const connect = useCallback(async () => {
+    if (connectingRef.current || pcRef.current) return
+
+    connectingRef.current = true
+    setConnectionStatus('connecting')
+    setError(null)
+
+    let peer: RTCPeerConnection | null = null
+    let channel: RTCDataChannel | null = null
+
+    try {
+      const config = await getBackendConfig()
+
+      if (!connectingRef.current) return
+
+      peer = new RTCPeerConnection({ iceServers: [] })
+      pcRef.current = peer
+
+      peer.addTransceiver('video', {
+        direction: 'recvonly',
+      })
+
+      channel = peer.createDataChannel('actions')
+      configureDataChannel(channel)
+
+      peer.ontrack = (event) => {
+        if (!connectingRef.current) return
+
+        if (!mediaStreamRef.current.getTracks().includes(event.track)) {
+          mediaStreamRef.current.addTrack(event.track)
+        }
+
+        setStream(mediaStreamRef.current)
+      }
+
+      peer.onconnectionstatechange = () => {
+        if (!connectingRef.current) return
+
+        if (peer?.connectionState === 'connected') {
+          setConnectionStatus('connected')
+        } else if (peer?.connectionState === 'failed') {
+          setConnectionStatus('failed')
+          setError('WebRTC connection failed')
+        } else if (
+          peer?.connectionState === 'disconnected' ||
+          peer?.connectionState === 'closed'
+        ) {
+          setConnectionStatus('disconnected')
+        }
+      }
 
       const offer = await peer.createOffer()
       await peer.setLocalDescription(offer)
+
       await waitForIceGathering(peer)
 
       if (!connectingRef.current || !peer.localDescription) return
@@ -201,6 +229,8 @@ export function useWebRTC() {
           : 'Unable to connect to backend',
       )
 
+      clearPingInterval()
+
       if (channel && channel.readyState !== 'closed') {
         channel.close()
       }
@@ -209,27 +239,44 @@ export function useWebRTC() {
         peer.close()
       }
 
-      if (pcRef.current === peer) pcRef.current = null
-      if (channelRef.current === channel) channelRef.current = null
+      if (pcRef.current === peer) {
+        pcRef.current = null
+      }
+
+      if (channelRef.current === channel) {
+        channelRef.current = null
+      }
+
+      mediaStreamRef.current.getTracks().forEach((track) => {
+        mediaStreamRef.current.removeTrack(track)
+      })
 
       setDataChannel(null)
       setStream(null)
+      setLatency(null)
       connectingRef.current = false
     }
-  }, [])
+  }, [clearPingInterval, configureDataChannel])
 
   useEffect(() => {
     return () => {
       connectingRef.current = false
 
-      if (pingIntervalRef.current !== null) {
-        window.clearInterval(pingIntervalRef.current)
+      clearPingInterval()
+
+      if (channelRef.current) {
+        channelRef.current.close()
       }
 
-      if (channelRef.current) channelRef.current.close()
-      if (pcRef.current) pcRef.current.close()
+      if (pcRef.current) {
+        pcRef.current.close()
+      }
+
+      mediaStreamRef.current.getTracks().forEach((track) => {
+        mediaStreamRef.current.removeTrack(track)
+      })
     }
-  }, [])
+  }, [clearPingInterval])
 
   return {
     connectionStatus,
