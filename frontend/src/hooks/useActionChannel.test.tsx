@@ -1,4 +1,3 @@
-
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useActionChannel } from './useActionChannel'
@@ -59,6 +58,47 @@ describe('useActionChannel', () => {
 
     expect(channel.send).toHaveBeenCalledOnce()
     expect(JSON.parse(channel.send.mock.calls[0][0]).action).toBe('TURN_LEFT')
+  })
+
+
+  it('sends the first action after the channel reconnects', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(300)
+
+    const firstChannel = new MockDataChannel()
+
+    const { rerender } = renderHook(
+      ({ channel, seq, action }) =>
+        useActionChannel(
+          channel as unknown as RTCDataChannel,
+          seq,
+          action,
+        ),
+      {
+        initialProps: {
+          channel: firstChannel,
+          seq: 1,
+          action: 'MOVE_FORWARD' as const,
+        },
+      },
+    )
+
+    expect(firstChannel.send).toHaveBeenCalledOnce()
+
+    const secondChannel = new MockDataChannel()
+
+    rerender({
+      channel: secondChannel,
+      seq: 1,
+      action: 'MOVE_FORWARD',
+    })
+
+    expect(secondChannel.send).toHaveBeenCalledOnce()
+
+    expect(JSON.parse(secondChannel.send.mock.calls[0][0])).toMatchObject({
+      type: 'action',
+      action: 'MOVE_FORWARD',
+      seq: 1,
+    })
   })
 
 it('updates acknowledgement latency and average latency', () => {

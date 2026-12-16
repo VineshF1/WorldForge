@@ -35,6 +35,9 @@ export function useActionChannel(
   const pendingAction = useRef<{ seq: number; action: ActionName } | null>(
     null,
   )
+  useEffect(() => {
+    lastSentSeq.current = 0
+  }, [channel])
 
   const sendCurrentAction = useCallback(
     (actionSeq: number, action: ActionName) => {

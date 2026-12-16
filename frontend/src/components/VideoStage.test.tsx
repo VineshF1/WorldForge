@@ -1,6 +1,6 @@
 
 import { render, screen, fireEvent } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import VideoStage from './VideoStage'
 
 describe('VideoStage', () => {
@@ -9,11 +9,15 @@ describe('VideoStage', () => {
     connectionStatus: 'disconnected' as const,
     latency: null,
     error: null,
-    seq: 4,
+    currentAction: 'NONE',
     connect: vi.fn(),
     disconnect: vi.fn(),
     onReset: vi.fn(),
   }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('shows the waiting placeholder without a stream', () => {
     render(<VideoStage {...defaultProps} />)
@@ -48,7 +52,6 @@ describe('VideoStage', () => {
     expect(video?.srcObject).toBe(stream)
   })
 
- 
   it('calls onReset and disconnects when Reset is clicked', () => {
     render(
       <VideoStage
@@ -61,5 +64,35 @@ describe('VideoStage', () => {
 
     expect(defaultProps.onReset).toHaveBeenCalledOnce()
     expect(defaultProps.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('displays the performance statistics', () => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        connectionStatus="connected"
+      />,
+    )
+
+    expect(
+      screen.getByLabelText('Performance statistics'),
+    ).toBeInTheDocument()
+
+    expect(screen.getByText('FPS')).toBeInTheDocument()
+    expect(screen.getByText('Latency')).toBeInTheDocument()
+    expect(screen.getByText('Connection')).toBeInTheDocument()
+    expect(screen.getByText('Action')).toBeInTheDocument()
+    expect(screen.getByText('Frames')).toBeInTheDocument()
+  })
+
+  it('displays the current action in the performance overlay', () => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        currentAction="MOVE_FORWARD"
+      />,
+    )
+
+    expect(screen.getByText('MOVE FORWARD')).toBeInTheDocument()
   })
 })

@@ -23,6 +23,7 @@ Create a `.env` file inside `frontend/`.
 ```env
 VITE_SIGNALING_URL=http://127.0.0.1:8000
 ```
+
 See `.env.example` for the template.
 
 The signaling URL defaults to `http://127.0.0.1:8000` if the variable is not configured.
@@ -57,6 +58,8 @@ Production files are generated in `dist/`.
 - Keyboard control legend.
 - DataChannel ping/pong latency measurement.
 - Video frame draw counter.
+- Action transmission over the actions DataChannel with server acknowledgements.
+- Acknowledgement latency, averaged over the last 20 acks.
 
 ## Keyboard Controls
 
@@ -66,7 +69,7 @@ Production files are generated in `dist/`.
 | S / Arrow Down | MOVE_BACKWARD |
 | A / Arrow Left | TURN_LEFT |
 | D / Arrow Right | TURN_RIGHT |
-| Q | PICK_OBJECT |
+| E | PICK_OBJECT |
 | Escape | STOP |
 | R | RESET |
 
@@ -100,8 +103,8 @@ The current Week 1 contract specifies:
 - Designed for local development.
 - No TURN server configured.
 - No automatic reconnection.
-- Keyboard actions are captured locally; DataChannel action transmission is a separate integration task.
-- Latency currently measures DataChannel ping/pong round-trip time.
+- Keyboard actions and Reset are sent over the actions DataChannel, and the server acknowledges each one.
+- Displayed latency is the acknowledgement round-trip; ping/pong is the fallback until the first ack.
 - FPS measurement is not yet implemented as a true stream FPS metric.
 
 ---
