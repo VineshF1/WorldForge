@@ -1,15 +1,16 @@
 
 import { useEffect, useRef } from 'react'
 import { useCanvasRenderer } from '../hooks/useCanvasRenderer'
+import { useVideoFps } from '../hooks/useVideoFps'
 import type { ConnectionStatus } from '../hooks/useWebRTC'
+import StatsOverlay from './StatsOverlay'
 
 interface VideoStageProps {
   stream: MediaStream | null
   connectionStatus: ConnectionStatus
-  dataChannel: RTCDataChannel | null
   latency: number | null
   error: string | null
-  seq: number
+  currentAction: string
   connect: () => Promise<void>
   disconnect: () => void
   onReset: () => void
@@ -18,10 +19,9 @@ interface VideoStageProps {
 function VideoStage({
   stream,
   connectionStatus,
-  dataChannel,
   latency,
   error,
-  seq,
+  currentAction,
   connect,
   disconnect,
   onReset,
@@ -29,11 +29,15 @@ function VideoStage({
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
+  const active = connectionStatus === 'connected' && stream !== null
+
   const { frameCount } = useCanvasRenderer({
     videoRef,
     canvasRef,
-    active: connectionStatus === 'connected' && stream !== null,
+    active,
   })
+
+  const fps = useVideoFps(videoRef, active)
 
   useEffect(() => {
     const video = videoRef.current
@@ -42,14 +46,14 @@ function VideoStage({
     video.srcObject = stream
 
     if (stream) {
-  const playResult = video.play()
+      const playResult = video.play()
 
-  if (playResult instanceof Promise) {
-    void playResult.catch(() => {
-      // The video can start when the browser permits playback.
-    })
-  }
-}
+      if (playResult instanceof Promise) {
+        void playResult.catch(() => {
+          // The video can start when the browser permits playback.
+        })
+      }
+    }
 
     return () => {
       video.srcObject = null
@@ -57,15 +61,6 @@ function VideoStage({
   }, [stream])
 
   const handleReset = () => {
-    if (dataChannel?.readyState === 'open') {
-      dataChannel.send(JSON.stringify({
-        type: 'action',
-        action: 'RESET',
-        seq: seq + 1,
-        t: performance.now(),
-      }))
-    }
-
     onReset()
     disconnect()
   }
@@ -123,24 +118,13 @@ function VideoStage({
           Reset
         </button>
 
-        <div className="stage-overlay">
-          <span className="metric">
-            <span>frames</span>
-            <span className="metric-value">{frameCount}</span>
-          </span>
-
-          <span className="metric">
-            <span>fps</span>
-            <span className="metric-value">--</span>
-          </span>
-
-          <span className="metric">
-            <span>latency</span>
-            <span className="metric-value">
-              {latency === null ? '--' : `${latency} ms`}
-            </span>
-          </span>
-        </div>
+        <StatsOverlay
+          fps={fps}
+          latencyMs={latency}
+          connectionState={connectionStatus}
+          currentAction={currentAction}
+          frameCount={frameCount}
+        />
       </div>
     </section>
   )

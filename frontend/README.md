@@ -1,16 +1,16 @@
 # WorldForge Frontend
 
-The frontend for **WorldForge - Action-Conditioned Generative World Model Simulator**, an interactive interface for the WorldForge simulation.
+The React + TypeScript frontend for **WorldForge - Action-Conditioned Generative World Model Simulator**.
 
 ## Requirements
 
 - Node.js 20.19+ or 22.12+
 - npm
-- Python backend for the WebRTC signaling server
+- Python backend for WebRTC signaling and video streaming
 
 ## Installation
 
-From the `frontend/` directory, install dependencies:
+From the `frontend/` directory:
 
 ```bash
 npm install
@@ -18,62 +18,48 @@ npm install
 
 ## Environment Configuration
 
-Create a `.env` file in the `frontend/` directory.
-
-Configure the signaling server URL:
+Create a `.env` file inside `frontend/`.
 
 ```env
 VITE_SIGNALING_URL=http://127.0.0.1:8000
 ```
 
-See `.env.example` for the template. The signaling client is not wired into the dashboard yet, so nothing reads this variable today; it is reserved for the connection work and matches the backend port contract.
+See `.env.example` for the template.
+
+The signaling URL defaults to `http://127.0.0.1:8000` if the variable is not configured.
 
 ## Development
-
-Start the Vite development server:
 
 ```bash
 npm run dev
 ```
 
-The frontend is available at:
+Open `http://localhost:5173`.
 
-`http://localhost:5173`
+## Available Commands
 
-## Testing
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start development server |
+| `npm test -- --run` | Run tests |
+| `npm run build` | Create production build |
+| `npx tsc --noEmit` | Check TypeScript types |
 
-Run the frontend test suite:
-
-```bash
-npm test -- --run
-```
-
-## Production Build
-
-Create a production build:
-
-```bash
-npm run build
-```
-
-The generated files are placed in `dist/`.
-
-## TypeScript Validation
-
-Check the TypeScript code for errors:
-
-```bash
-npx tsc --noEmit
-```
+Production files are generated in `dist/`.
 
 ## Current Features
 
-- WorldForge simulation dashboard
-- Full-height simulation viewport placeholder
-- Keyboard action handling
-- Current action readout and sequence counter
-- Stream status group
-- Connection lamp and fps/latency placeholders
+- React + TypeScript dashboard.
+- WebRTC connection to the Python backend.
+- Canvas-based video rendering using a hidden video decoder.
+- Start and Reset controls.
+- Connection status display.
+- Keyboard action capture and sequence counter.
+- Keyboard control legend.
+- DataChannel ping/pong latency measurement.
+- Video frame draw counter.
+- Action transmission over the actions DataChannel with server acknowledgements.
+- Acknowledgement latency, averaged over the last 20 acks.
 
 ## Keyboard Controls
 
@@ -87,11 +73,41 @@ npx tsc --noEmit
 | Escape | STOP |
 | R | RESET |
 
-## Current Development Status
+Repeated keydown events are ignored. Keyboard events originating from input, textarea, and content-editable elements are ignored.
 
-The viewport still shows a placeholder. The backend accepts `POST /offer` and streams a 640x480 dummy video track at 10 FPS, but the dashboard does not attach to it yet: the connection lamp stays `disconnected` and the stream row reads `waiting` until the WebRTC client lands.
+## WebRTC Connection Flow
+
+1. Frontend requests backend configuration from `/api/config`.
+2. Creates a WebRTC peer connection and a receive-only video transceiver.
+3. Creates the `actions` DataChannel.
+4. Creates an SDP offer and waits for ICE gathering.
+5. Sends the offer to `/offer`.
+6. Applies the backend SDP answer.
+7. Receives the video stream and renders it on the canvas.
+
+## Backend Configuration
+
+The current Week 1 contract specifies:
+
+| Setting | Value |
+|---|---|
+| Backend | `127.0.0.1:8000` |
+| Frontend | `localhost:5173` |
+| Signaling endpoint | `POST /offer` |
+| Configuration endpoint | `GET /api/config` |
+| DataChannel | `actions` |
+| Dummy video | 640x480 at 10 FPS |
+
+## Current Limitations
+
+- Designed for local development.
+- No TURN server configured.
+- No automatic reconnection.
+- Keyboard actions and Reset are sent over the actions DataChannel, and the server acknowledges each one.
+- Displayed latency is the acknowledgement round-trip; ping/pong is the fallback until the first ack.
+- FPS measurement is not yet implemented as a true stream FPS metric.
 
 ---
 
 **Project:** WorldForge
-**Development phase:** Week 1
+**Development phase:** Week 1 - Frontend WebRTC & UI

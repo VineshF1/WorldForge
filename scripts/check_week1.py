@@ -1,3 +1,4 @@
+
 """Prove the Week 1 deliverables are in place, in one command.
 
     python -m scripts.check_week1             # layout only, the CI mode
@@ -26,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SIGNALING_URL = "http://127.0.0.1:8000"
 FRAMES = 10
 TIMEOUT = 20.0
+CLOSE_TIMEOUT = 5.0
+
 
 LAYOUT = {
     "backend": [
@@ -70,6 +73,36 @@ def _row(name: str, ok: bool, detail: str) -> Row:
     return (name, "PASS" if ok else "FAIL", detail)
 
 
+def _consume_task_result(task: asyncio.Task) -> None:
+    """Retrieve and log a completed cleanup task's exception."""
+    if task.cancelled():
+        return
+
+    exc = task.exception()
+    if exc is not None:
+        print(f"WARNING: WebRTC cleanup raised {type(exc).__name__}: {exc}")
+
+
+async def _safe_close(pc) -> None:
+    """Close a peer connection without allowing cleanup to hang the checker."""
+    close_task = asyncio.create_task(pc.close())
+    _done, pending = await asyncio.wait(
+        {close_task},
+        timeout=CLOSE_TIMEOUT,
+    )
+
+    if pending:
+        close_task.cancel()
+        close_task.add_done_callback(_consume_task_result)
+        print(
+            f"WARNING: WebRTC peer cleanup exceeded "
+            f"{CLOSE_TIMEOUT:.0f}s; continuing smoke checks."
+        )
+        return
+
+    _consume_task_result(close_task)
+
+
 def check_layout() -> list[Row]:
     rows: list[Row] = []
     for group, files in LAYOUT.items():
@@ -89,6 +122,7 @@ def check_data() -> list[Row]:
     except (OSError, json.JSONDecodeError) as exc:
         rows.append(_row("data:manifest", False, f"cannot read {manifest_path.name}: {exc}"))
         manifest = None
+
     if manifest is not None:
         errors = validate_manifest(manifest, raw_root)
         detail = "valid" if not errors else f"{len(errors)} error(s): {errors[0]}"
@@ -210,7 +244,9 @@ async def _check_video() -> Row:
         await pc.setLocalDescription(offer)
         async with aiohttp.ClientSession() as session:
             answer = await _post_offer(session, pc)
-        await pc.setRemoteDescription(RTCSessionDescription(sdp=answer["sdp"], type=answer["type"]))
+        await pc.setRemoteDescription(
+            RTCSessionDescription(sdp=answer["sdp"], type=answer["type"])
+        )
 
         receiver = next(
             (item for item in pc.getReceivers() if item.track and item.track.kind == "video"),
@@ -239,7 +275,7 @@ async def _check_video() -> Row:
     except (aiohttp.ClientError, OSError, RuntimeError) as exc:
         return _row("network:video", False, f"{exc}; start uvicorn first")
     finally:
-        await pc.close()
+        await _safe_close(pc)
 
 
 async def _check_action() -> Row:
@@ -273,7 +309,9 @@ async def _check_action() -> Row:
         await pc.setLocalDescription(offer)
         async with aiohttp.ClientSession() as session:
             answer = await _post_offer(session, pc)
-        await pc.setRemoteDescription(RTCSessionDescription(sdp=answer["sdp"], type=answer["type"]))
+        await pc.setRemoteDescription(
+            RTCSessionDescription(sdp=answer["sdp"], type=answer["type"])
+        )
 
         await asyncio.wait_for(opened.wait(), timeout=TIMEOUT)
         channel.send(json.dumps({"type": "action", "action": "MOVE_FORWARD", "seq": 1, "t": 0.0}))
@@ -290,12 +328,16 @@ async def _check_action() -> Row:
     except (aiohttp.ClientError, OSError, RuntimeError) as exc:
         return _row("network:action", False, f"{exc}; start uvicorn first")
     finally:
-        await pc.close()
+        await _safe_close(pc)
 
 
 def _check_frontend() -> Row:
     dist = ROOT / "frontend" / "dist" / "index.html"
-    return _row("network:frontend", dist.is_file(), f"{dist.relative_to(ROOT)}" if dist.is_file() else "run npm run build")
+    return _row(
+        "network:frontend",
+        dist.is_file(),
+        f"{dist.relative_to(ROOT)}" if dist.is_file() else "run npm run build",
+    )
 
 
 async def check_network() -> list[Row]:
