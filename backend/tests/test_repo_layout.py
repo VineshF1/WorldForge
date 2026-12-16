@@ -34,7 +34,7 @@ REQUIRED_FILES = [
     "training/__init__.py",
     "evaluation/__init__.py",
     "scripts/__init__.py",
-    "docs/decisions/.gitkeep",
+    "docs/decisions/week1.md",
     "docs/week1/.gitkeep",
     "README.md",
     "requirements/base.txt",

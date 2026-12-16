@@ -5,7 +5,7 @@ Run from the repository root on Linux/macOS (headless Linux needs Xvfb):
     xvfb-run -a python scripts/check_ai2thor.py
 
 On Windows, start Xvfb inside the Linux container described in
-``dataset/docker/ai2thor.Dockerfile`` (see ``docs/decisions/0001-dataset.md``
+``dataset/docker/ai2thor.Dockerfile`` (see ``docs/decisions/week1.md``
 for the verified command).
 
 The script loads the small iTHOR smoke scene first so a broken Unity build is
