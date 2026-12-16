@@ -1,0 +1,54 @@
+{
+  "version": "1.0",
+  "manifest": "dataset/manifest.json",
+  "root": "dataset/raw",
+  "source": {
+    "env_id": "AI2-THOR/FloorPlan_Train1_1",
+    "policy": "random",
+    "seed": 0
+  },
+  "fps": 10,
+  "frame_size": [
+    128,
+    128
+  ],
+  "episodes": 2,
+  "total_frames": 120,
+  "total_actions": 120,
+  "total_duration_s": 12.0,
+  "frames_per_episode": {
+    "min": 60,
+    "mean": 60.0,
+    "max": 60
+  },
+  "action_space": [
+    "NONE",
+    "MOVE_FORWARD",
+    "MOVE_BACKWARD",
+    "TURN_LEFT",
+    "TURN_RIGHT",
+    "PICK_OBJECT",
+    "STOP",
+    "RESET"
+  ],
+  "action_counts": {
+    "NONE": 22,
+    "MOVE_FORWARD": 15,
+    "MOVE_BACKWARD": 18,
+    "TURN_LEFT": 25,
+    "TURN_RIGHT": 19,
+    "PICK_OBJECT": 19,
+    "STOP": 0,
+    "RESET": 2
+  },
+  "action_share": {
+    "NONE": 0.183333,
+    "MOVE_FORWARD": 0.125,
+    "MOVE_BACKWARD": 0.15,
+    "TURN_LEFT": 0.208333,
+    "TURN_RIGHT": 0.158333,
+    "PICK_OBJECT": 0.158333,
+    "STOP": 0.0,
+    "RESET": 0.016667
+  }
+}
