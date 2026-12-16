@@ -8,6 +8,23 @@
   --line-strong: #3b3e42;
   --stage-muted: #8d9195;
   --signal: #e0522b;
+  --overlay-bg: rgba(12, 13, 14, 0.88);
+  --kbd-bg: rgb(255 255 255 / 3%);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --ground: #f4f3ef;
+    --stage: #e7e5df;
+    --ink: #17181a;
+    --muted: #555a61;
+    --line: #d4d1c9;
+    --line-strong: #aeaba3;
+    --stage-muted: #555a61;
+    --signal: #b63a1c;
+    --overlay-bg: rgba(255, 255, 255, 0.9);
+    --kbd-bg: rgba(0, 0, 0, 0.04);
+  }
 }
 
 html,
@@ -145,7 +162,7 @@ body {
   padding: 10px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: rgba(12, 13, 14, 0.88);
+  background: var(--overlay-bg);
   color: var(--ink);
   pointer-events: none;
   backdrop-filter: blur(8px);
@@ -314,7 +331,7 @@ kbd {
   line-height: 1.4;
   text-align: center;
   color: var(--ink);
-  background: rgb(255 255 255 / 3%);
+  background: var(--kbd-bg);
   border: 1px solid var(--line);
   border-radius: 3px;
 }
@@ -475,6 +492,6 @@ kbd {
   margin-top: 24px;
   padding: 16px 0;
   text-align: center;
-  color: var(--text-muted, #888);
+  color: var(--muted);
   font-size: 0.8rem;
 }

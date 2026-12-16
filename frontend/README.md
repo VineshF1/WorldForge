@@ -58,6 +58,9 @@ Production files are generated in `dist/`.
 - Keyboard control legend.
 - DataChannel ping/pong latency measurement.
 - Video frame draw counter.
+- Video FPS measurement using `requestVideoFrameCallback` with a timer fallback.
+- Performance overlay showing FPS, latency, connection state, current action, and frame count.
+- Stage error boundary with a retry button.
 - Action transmission over the actions DataChannel with server acknowledgements.
 - Acknowledgement latency, averaged over the last 20 acks.
 
@@ -105,7 +108,8 @@ The current Week 1 contract specifies:
 - No automatic reconnection.
 - Keyboard actions and Reset are sent over the actions DataChannel, and the server acknowledges each one.
 - Displayed latency is the acknowledgement round-trip; ping/pong is the fallback until the first ack.
-- FPS measurement is not yet implemented as a true stream FPS metric.
+- The backend streams a 640x480 dummy video at 10 FPS; the real world model is not connected yet.
+- FPS is sampled once per second and shown as a rounded value; the overlay shows `—` until the stream is active.
 
 ---
 

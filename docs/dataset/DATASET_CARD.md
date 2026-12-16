@@ -19,10 +19,10 @@ context-window world model.
 | Smoke-test scene | iTHOR `FloorPlan10` (not included in this release) |
 | Declared fallback | ViZDoom `deadly_corridor` — **not used**, no ViZDoom frames |
 | Frames | 120 PNGs + 2 `actions.json` (2.6 MiB) committed under `dataset/raw/` |
-| Redistribution | AI2-THOR renders; committed under decision `0001-dataset.md` |
+| Redistribution | AI2-THOR renders; committed under decision `week1.md` |
 
 The scenes are the iTHOR/RoboTHOR assets shipped with AI2-THOR. Decision
-`0001` records why AI2-THOR replaced the ViZDoom fallback; the fallback stays
+`week1.md` records why AI2-THOR replaced the ViZDoom fallback; the fallback stays
 declared so the schemas remain valid if a host cannot run Unity, but this
 release contains only AI2-THOR renders.
 
