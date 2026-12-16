@@ -54,10 +54,10 @@ it actually supports.
 |---|---|---|
 | `NONE` | no native no-op | Record the current frame without stepping; document it |
 | `MOVE_FORWARD` | `MOVE_FORWARD` | Native; 0.25 m step |
-| `MOVE_BACKWARD` | not in the nav action space | Implement a custom backward action **or** mask it for HM3D episodes |
+| `MOVE_BACKWARD` | not in the nav action space | Custom `MOVE_BACKWARD` action (negative forward step) registered in the Habitat action config; never masked |
 | `TURN_LEFT` | `TURN_LEFT` | Native; 30° |
 | `TURN_RIGHT` | `TURN_RIGHT` | Native; 30° |
-| `PICK_OBJECT` | not in HM3D navigation | Keep AI2-THOR for pick labels, or use Habitat 2.0 Rearrange in a later phase |
+| `PICK_OBJECT` | not in HM3D navigation | Custom `PICK_OBJECT` action on a Habitat 2.0 Rearrange scene with object instances; AI2-THOR stays the pick source until that scene set exists |
 | `STOP` | `STOP` | Native; ends the episode and is not recorded |
 | `RESET` | `env.reset()` | Native |
 
@@ -65,6 +65,10 @@ it actually supports.
 action. Either add a real custom action or record a `supported_actions` mask and
 exclude the unsupported label from HM3D training data. No fabricated frames and
 no diffusion-enhanced frames used as ground truth.
+
+2026-12-15: both gaps are resolved as custom actions, not masks — `MOVE_BACKWARD` as a negative
+forward step, `PICK_OBJECT` against a Habitat 2.0 Rearrange scene with object instances. Each
+custom action must produce a real frame and be listed in `supported_actions`.
 
 ## Prerequisites
 
@@ -89,6 +93,8 @@ no diffusion-enhanced frames used as ground truth.
 - [ ] Add `dataset/configs/habitat_hm3d.yaml`: scene list, `fps: 10`,
       `frame_size: [128, 128]`, `forward_step: 0.25`, `turn_degrees: 30`, the
       action map, and an explicit `supported_actions` list.
+- [ ] Implement the two custom actions in that config: `MOVE_BACKWARD` (negative forward step)
+      and `PICK_OBJECT` (Rearrange scene with object instances). Each must return a real frame.
 - [ ] Add `scripts/check_habitat.py` modelled on `check_ai2thor.py`: load one
       scene, print scene name and agent pose, run the supported actions, save
       real frames to `dataset/raw/_smoke_hm3d/`, and stop the simulator.
@@ -102,8 +108,10 @@ no diffusion-enhanced frames used as ground truth.
 ## Acceptance criteria
 
 - A real HM3D frame at 128×128, with depth and semantics available.
-- All natively supported canonical actions succeed from a deterministic start.
-- Unsupported actions are explicitly masked in the config, not faked.
+- All natively supported canonical actions and the two custom actions
+  (`MOVE_BACKWARD`, `PICK_OBJECT`) succeed from a deterministic start.
+- Actions a scene does not support are declared in `supported_actions`, never faked or silently
+  remapped.
 - AI2-THOR tests, ruff, and the existing smoke script still pass.
 - Generated frames stay under `dataset/raw/` and remain gitignored.
 
@@ -114,12 +122,15 @@ no diffusion-enhanced frames used as ground truth.
 | Habitat install / headless EGL failure | Pin versions; test minival on CPU; keep AI2-THOR baseline |
 | Docker GPU unavailable | Record a small minival subset on CPU; train natively on Windows CUDA |
 | Disk pressure | Minival first; val only after expansion; delete install caches |
-| Action-map gaps (`MOVE_BACKWARD`, `PICK_OBJECT`) | Custom action or explicit mask; keep AI2-THOR for pick labels |
+| Action-map gaps (`MOVE_BACKWARD`, `PICK_OBJECT`) | Both are custom actions (2026-12-15); AI2-THOR keeps pick labels until Rearrange scenes exist |
 | HM3D is static scans (baked lighting, no dynamic actors) | Accept as a realism step; dynamic data is out of Week 2 scope |
 | Domain mismatch between HM3D frames and AI2-THOR latents | Fine-tune the VAE on a mix; evaluate on held-out scenes |
 
-## Open decisions before recording
+## Decisions before recording
 
-1. `MOVE_BACKWARD`: implement a custom Habitat action, or mask it for HM3D?
-2. `PICK_OBJECT`: keep AI2-THOR-only, or add Habitat 2.0 Rearrange later?
-3. Scene split: minival only, or a subset of val for train/eval separation?
+1. 2026-12-15 — `MOVE_BACKWARD`: custom Habitat action (negative forward step), registered with the
+   native actions and unmasked.
+2. 2026-12-15 — `PICK_OBJECT`: custom action, implemented against a Habitat 2.0 Rearrange scene with
+   object instances. Until that scene set is available, pick episodes come from AI2-THOR and
+   `supported_actions` declares it absent for HM3D.
+3. Scene split: minival only, or a subset of val for train/eval separation? (still open)

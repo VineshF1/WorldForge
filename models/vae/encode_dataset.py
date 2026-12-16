@@ -27,7 +27,6 @@ CANONICAL_ACTIONS_TAIL = (
 )
 
 ACTION_TO_INDEX: dict[str, int] = {
-    "NOOP": 0,
     "NONE": 0,
     **{name: idx for idx, name in enumerate(CANONICAL_ACTIONS_TAIL, start=1)},
 }
@@ -48,14 +47,14 @@ def _parse_frame_size(values: list[int]) -> tuple[int, int]:
 def _validate_manifest_action_space(action_space: Any) -> None:
     if not isinstance(action_space, list) or len(action_space) != 8:
         raise ValueError(f"manifest action_space must be a list of 8 actions, got {action_space!r}")
-    if action_space[0] not in ("NOOP", "NONE"):
+    if action_space[0] != "NONE":
         raise ValueError(
-            f"manifest action_space[0] must be 'NOOP' or 'NONE', got {action_space[0]!r}"
+            f"manifest action_space[0] must be 'NONE', got {action_space[0]!r}"
         )
     if tuple(action_space[1:]) != CANONICAL_ACTIONS_TAIL:
         raise ValueError(
             "manifest action_space order mismatch: "
-            f"expected {('NOOP|NONE',) + CANONICAL_ACTIONS_TAIL}, got {tuple(action_space)}"
+            f"expected {('NONE',) + CANONICAL_ACTIONS_TAIL}, got {tuple(action_space)}"
         )
 
 
