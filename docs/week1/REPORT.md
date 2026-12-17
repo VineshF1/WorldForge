@@ -6,9 +6,8 @@ React canvas streaming a dummy video loop from an `aiortc` backend, and actions
 travelling back over a WebRTC DataChannel.
 
 Status: code, data, and integration complete for the Week 1 scope. This report,
-the dataset card, the VAE card, the frontend guide, and the release tag
-`v0.1.0-week1` are the Day 7 close-out. AI2-THOR is the Week 1 proxy environment;
-Week 2 moves to Habitat + HM3D.
+the dataset card, the VAE card, and the frontend guide are the Day 7 close-out.
+AI2-THOR is the Week 1 proxy environment; Week 2 moves to Habitat + HM3D.
 
 ## 1. What shipped
 
@@ -20,7 +19,7 @@ Week 2 moves to Habitat + HM3D.
 | 4 | Action-alignment validator, batch encode, dummy video track, video stage | `dataset/validate_actions.py`, `models/vae/encode_dataset.py`, `backend/app/tracks.py`, `frontend/src/components/VideoStage.tsx` |
 | 5 | Context-window loader, 3D causal VAE adapter, action DataChannel, action sending | `training/dataset.py`, `models/vae/cogvideo.py`, `scripts/check_video_vae.py`, `backend/app/actions.py`, `frontend/src/hooks/useWebRTC.ts` |
 | 6 | Dataset stats, latent inspection and benchmark, Week 1 smoke script, FPS/latency overlay | `dataset/stats.py`, `models/vae/inspect_latents.py`, `models/vae/benchmark.py`, `scripts/check_week1.py`, `frontend/src/components/StatsOverlay.tsx` |
-| 7 | Report, dataset card, VAE card, frontend guide, tag | this file, `docs/dataset/DATASET_CARD.md`, `docs/models/VAE_CARD.md`, `frontend/README.md`, `docs/frontend/week1_ui.png` |
+| 7 | Report, dataset card, VAE card, frontend guide | this file, `docs/dataset/DATASET_CARD.md`, `docs/models/VAE_CARD.md`, `frontend/README.md`, `docs/frontend/week1_ui.png` |
 
 ## 2. Evidence
 
