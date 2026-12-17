@@ -55,9 +55,7 @@ The frontend is organized around three main flows:
 ### 1. Application and WebRTC connection
 
 ```text
-App
- â””â”€â”€ useWebRTC
-      â””â”€â”€ services/signaling.ts
+App -> useWebRTC -> services/signaling.ts
 ```
 
 The application uses `useWebRTC` to manage the WebRTC connection. The signaling service communicates with the Python backend to exchange the SDP offer and answer.
@@ -65,9 +63,7 @@ The application uses `useWebRTC` to manage the WebRTC connection. The signaling 
 ### 2. Keyboard actions and DataChannel
 
 ```text
-useKeyboardActions
- â””â”€â”€ useActionChannel
-      â””â”€â”€ DataChannel
+useKeyboardActions -> useActionChannel -> DataChannel
 ```
 
 Keyboard input is converted into WorldForge actions and transmitted through the actions DataChannel. The backend acknowledges received actions.
@@ -75,9 +71,7 @@ Keyboard input is converted into WorldForge actions and transmitted through the 
 ### 3. Video rendering
 
 ```text
-VideoStage
- â””â”€â”€ useCanvasRenderer
-      â””â”€â”€ Canvas
+VideoStage -> useCanvasRenderer -> Canvas
 ```
 
 The video stream is received through WebRTC and rendered onto a canvas.
