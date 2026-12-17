@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -14,6 +15,7 @@ class Settings(BaseSettings):
     ]
     host: str = "127.0.0.1"
     port: int = 8000
+    uploads_dir: Path = Path("backend/uploads")
 
 
 @lru_cache

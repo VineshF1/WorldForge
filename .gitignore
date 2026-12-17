@@ -27,6 +27,9 @@ models/checkpoints/
 models/vae/outputs/
 backend/tests/output/
 
+# Local user photo uploads: never commit, never share
+backend/uploads/
+
 # Local media and logs
 *.mp4
 *.log
