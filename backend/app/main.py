@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.config import get_settings
+from backend.app.scenes import router as scenes_router
 from backend.app.signaling import (
     OfferRequest,
     close_all_peer_connections,
@@ -51,6 +52,8 @@ def create_app() -> FastAPI:
             return await handle_offer(request)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    app.include_router(scenes_router)
 
     return app
 
