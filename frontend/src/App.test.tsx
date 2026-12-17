@@ -1,5 +1,5 @@
 ﻿
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import App from './App'
 
@@ -33,9 +33,33 @@ vi.mock('./hooks/useKeyboardActions', () => ({
   }),
 }))
 
+const createTestImage = (
+  name: string,
+  type: string,
+  width: number,
+  height: number,
+) => {
+  const file = new File(['synthetic image data'], name, { type })
+
+  Object.defineProperty(file, 'size', {
+    configurable: true,
+    value: 1024,
+  })
+
+  return {
+    file,
+    bitmap: {
+      width,
+      height,
+      close: vi.fn(),
+    },
+  }
+}
+
 describe('WorldForge Dashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.stubGlobal('createImageBitmap', vi.fn())
   })
 
   it('renders the required WorldForge heading', () => {
@@ -93,5 +117,182 @@ describe('WorldForge Dashboard', () => {
     })
 
     expect(message.t).toEqual(expect.any(Number))
+  })
+})
+
+describe('Photo upload form', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubGlobal('createImageBitmap', vi.fn())
+  })
+
+  it('renders the photo upload form and privacy statement', () => {
+    render(<App />)
+
+    expect(
+      screen.getByRole('heading', { name: 'Build from a photo' }),
+    ).toBeInTheDocument()
+
+    expect(
+      screen.getByText(
+        /photos stay on this machine\. They are not uploaded or logged/i,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('accepts a valid JPEG and displays its local name and size', async () => {
+    const { file, bitmap } = createTestImage(
+      'living-room.jpg',
+      'image/jpeg',
+      1920,
+      1080,
+    )
+
+    vi.mocked(createImageBitmap).mockResolvedValue(
+      bitmap as ImageBitmap,
+    )
+
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), {
+      target: { files: [file] },
+    })
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/living-room\.jpg \(0\.00 MB\)/),
+      ).toBeInTheDocument()
+    })
+
+    expect(bitmap.close).toHaveBeenCalledOnce()
+  })
+
+  it('accepts a valid PNG', async () => {
+    const { file, bitmap } = createTestImage(
+      'room.png',
+      'image/png',
+      1024,
+      768,
+    )
+
+    vi.mocked(createImageBitmap).mockResolvedValue(
+      bitmap as ImageBitmap,
+    )
+
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), {
+      target: { files: [file] },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText(/room\.png/)).toBeInTheDocument()
+    })
+  })
+
+  it('rejects unsupported file types', () => {
+    const file = new File(['synthetic data'], 'room.gif', {
+      type: 'image/gif',
+    })
+
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), {
+      target: { files: [file] },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Choose a JPEG or PNG image.',
+    )
+
+    expect(createImageBitmap).not.toHaveBeenCalled()
+  })
+
+  it('rejects files that are 15 MB or larger', () => {
+    const file = new File(['synthetic data'], 'large-room.jpg', {
+      type: 'image/jpeg',
+    })
+
+    Object.defineProperty(file, 'size', {
+      configurable: true,
+      value: 15 * 1024 * 1024,
+    })
+
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), {
+      target: { files: [file] },
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image must be smaller than 15 MB.',
+    )
+
+    expect(createImageBitmap).not.toHaveBeenCalled()
+  })
+
+  it('rejects images smaller than 1024 pixels on the longest side', async () => {
+    const { file, bitmap } = createTestImage(
+      'small-room.jpg',
+      'image/jpeg',
+      800,
+      600,
+    )
+
+    vi.mocked(createImageBitmap).mockResolvedValue(
+      bitmap as ImageBitmap,
+    )
+
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), {
+      target: { files: [file] },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'at least 1024 pixels on its longest side',
+      )
+    })
+
+    expect(bitmap.close).toHaveBeenCalledOnce()
+  })
+
+  it('does not expose image contents in the rendered UI', async () => {
+    const { file, bitmap } = createTestImage(
+      'private-room.png',
+      'image/png',
+      1600,
+      1200,
+    )
+
+    vi.mocked(createImageBitmap).mockResolvedValue(
+      bitmap as ImageBitmap,
+    )
+
+    render(<App />)
+
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), {
+      target: { files: [file] },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByText(/private-room\.png/)).toBeInTheDocument()
+    })
+
+    expect(screen.queryByText(/synthetic image data/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the existing dashboard controls and status intact', () => {
+    render(<App />)
+
+    expect(screen.getByText('NONE')).toBeInTheDocument()
+    expect(screen.getByText('Sequence')).toBeInTheDocument()
+    expect(screen.getByText('Last acknowledgement')).toBeInTheDocument()
+    expect(screen.getByText('Stream')).toBeInTheDocument()
+
+    expect(
+      screen.getByRole('button', { name: 'Reset' }),
+    ).toBeInTheDocument()
   })
 })
