@@ -488,6 +488,111 @@ kbd {
   color: var(--ink);
 }
 
+/* Day 8: Local photo upload */
+.photo-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.photo-upload h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.photo-upload-description {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.photo-file-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 8px 12px;
+  color: var(--ink);
+  background: var(--kbd-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.photo-file-label:hover {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.photo-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.photo-file-label:has(+ .photo-file-input:focus-visible) {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.photo-status,
+.photo-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.photo-status {
+  color: var(--ink);
+}
+
+.photo-error {
+  color: var(--signal);
+}
+
+.photo-requirements {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.photo-requirements p {
+  margin: 0 0 5px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.photo-requirements ul {
+  margin: 0;
+  padding-left: 17px;
+}
+
+.photo-requirements li {
+  margin-bottom: 3px;
+}
+
+.photo-privacy {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .app-footer {
   margin-top: 24px;
   padding: 16px 0;
