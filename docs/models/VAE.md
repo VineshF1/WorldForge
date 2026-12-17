@@ -106,9 +106,10 @@ Run from the repository root with `.venv` active (or via `.\.venv\Scripts\...`):
 ```powershell
 .\.venv\Scripts\python.exe scripts/check_env.py
 .\.venv\Scripts\python.exe -m scripts.check_vae
+.\.venv\Scripts\python.exe -m scripts.check_video_vae
 .\.venv\Scripts\python.exe -m models.vae.roundtrip --frame dataset/raw/ep_0001/frames/000000.png --out models/vae/outputs/roundtrip.png
 .\.venv\Scripts\python.exe -m pytest models/vae/tests -q
-.\.venv\Scripts\ruff.exe check models scripts/check_env.py scripts/check_vae.py
+.\.venv\Scripts\ruff.exe check models scripts/check_env.py scripts/check_vae.py scripts/check_video_vae.py
 ```
 
 ## 6. Day 3 Round-Trip Reconstruction Metrics
@@ -126,3 +127,15 @@ Measured locally on CPU (`Intel64 Family 6 Model 142 Stepping 10, GenuineIntel`,
 - **PSNR**: `37.1806 dB`
 - **SSIM**: `0.976895`
 - **Visual output**: `models/vae/outputs/roundtrip.png` (`original | reconstructed | abs diff`)
+
+## 7. Day 5 3D Causal VAE Adapter (`CogVideoVAE`)
+
+- **Module**: `models/vae/cogvideo.py` (`CogVideoVAE`) wrapping `diffusers.AutoencoderKLCogVideoX.from_pretrained("THUDM/CogVideoX-2b", subfolder="vae")`.
+- **Interface & layout**: Accepts `[T, 3, H, W]` in `[-1, 1]`, permutes to `[1, 3, T, H, W]` for `AutoencoderKLCogVideoX`, encodes deterministically via `latent_dist.mode() * latent_scale`, and permutes back to `[T_lat, C_lat, h, w]`; `decode()` inverts the layout.
+- **Scaling factor**: Reads `vae.config.scaling_factor` (`1.15258426` on `THUDM/CogVideoX-2b`); if `scaling_factor` is absent on `vae.config`, falls back to `1.0`.
+- **CPU smoke run (`python -m scripts.check_video_vae`)**:
+  - Input: `5` synthetic `64x64` frames (`(5, 3, 64, 64)`, `torch.float32`, CPU)
+  - Latent shape: `(2, 16, 8, 8)` (`torch.float32`, `min: -5.812283`, `max: 4.257412`)
+  - Decoded shape: `(8, 3, 64, 64)` (`torch.float32`)
+  - Elapsed: `encode=1.69s`, `decode=4.18s` (plus `load=174.24s` including initial download); Peak VRAM: `N/A (CPU)`
+  - Output saved to gitignored `models/vae/outputs/check_video_vae.png` (never written to `dataset/processed/latents/`).
