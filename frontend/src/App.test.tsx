@@ -135,7 +135,7 @@ describe('Photo upload form', () => {
 
     expect(
       screen.getByText(
-        /photos stay on this machine\. They are not uploaded or logged/i,
+        /photos remain on this machine until you explicitly upload them\. Uploaded photos are stored locally by the backend and are not logged/i
       ),
     ).toBeInTheDocument()
   })

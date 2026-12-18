@@ -7,6 +7,8 @@ import StageErrorBoundary from './components/StageErrorBoundary'
 import { actionLabel, useKeyboardActions } from './hooks/useKeyboardActions'
 import { useActionChannel } from './hooks/useActionChannel'
 import { useWebRTC } from './hooks/useWebRTC'
+import { uploadScene } from './services/scenes'
+import type { SceneResponse } from './services/scenes'
 
 const KEY_LEGEND = [
   { keys: 'W ↑', label: 'Forward' },
@@ -22,6 +24,7 @@ const MAX_PHOTO_SIZE = 15 * 1024 * 1024
 const MIN_PHOTO_DIMENSION = 1024
 
 interface SelectedPhoto {
+  file: File
   name: string
   sizeLabel: string
 }
@@ -52,6 +55,8 @@ function App() {
   const [selectedPhoto, setSelectedPhoto] = useState<SelectedPhoto | null>(null)
   const [photoError, setPhotoError] = useState<string | null>(null)
   const [isValidatingPhoto, setIsValidatingPhoto] = useState(false)
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false)
+  const [scene, setScene] = useState<SceneResponse | null>(null)
 
   const handleReset = () => {
     sendManualAction('RESET', seq + 1)
@@ -65,6 +70,7 @@ function App() {
     const file = input.files?.[0]
 
     setSelectedPhoto(null)
+    setScene(null)
     setPhotoError(null)
 
     if (!file) return
@@ -96,6 +102,7 @@ function App() {
       }
 
       setSelectedPhoto({
+        file,
         name: file.name,
         sizeLabel: formatFileSize(file.size),
       })
@@ -106,6 +113,27 @@ function App() {
     } finally {
       setIsValidatingPhoto(false)
       input.value = ''
+    }
+  }
+
+  const handlePhotoUpload = async () => {
+    if (!selectedPhoto || isUploadingPhoto) return
+
+    setIsUploadingPhoto(true)
+    setPhotoError(null)
+    setScene(null)
+
+    try {
+      const result = await uploadScene(selectedPhoto.file)
+      setScene(result)
+    } catch (error) {
+      setPhotoError(
+        error instanceof Error
+          ? error.message
+          : 'Photo upload failed. Please try again.',
+      )
+    } finally {
+      setIsUploadingPhoto(false)
     }
   }
 
@@ -222,6 +250,33 @@ function App() {
               </p>
             )}
 
+            {selectedPhoto && (
+              <button
+                type="button"
+                onClick={() => void handlePhotoUpload()}
+                disabled={isUploadingPhoto || isValidatingPhoto}
+              >
+                {isUploadingPhoto ? 'Uploading photo...' : 'Upload photo'}
+              </button>
+            )}
+
+            {isUploadingPhoto && (
+              <p className="photo-status" role="status">
+                Uploading and preparing scene...
+              </p>
+            )}
+
+            {scene && (
+              <div className="photo-status" role="status">
+                <p>Photo uploaded successfully.</p>
+                <p>Scene ID: {scene.scene_id}</p>
+                <p>Dimensions: {scene.width} × {scene.height}</p>
+                {scene.warnings.map((warning, index) => (
+                  <p key={`${index}-${warning}`}>{warning}</p>
+                ))}
+              </div>
+            )}
+
             {photoError && (
               <p className="photo-error" role="alert">
                 {photoError}
@@ -243,8 +298,9 @@ function App() {
             </div>
 
             <p id="photo-privacy" className="photo-privacy">
-              Privacy: photos stay on this machine. They are not uploaded or
-              logged during this step.
+              Privacy: photos remain on this machine until you explicitly
+              upload them. Uploaded photos are stored locally by the backend
+              and are not logged.
             </p>
           </section>
         </aside>
