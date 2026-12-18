@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from models.dit import ActionConditionedDiT, DiTConfig
-from models.dit.smoke import run_dataset_smoke
+from models.dit.smoke import add_diffusion_noise, run_dataset_smoke
 from models.vae.latent_io import save_latents
 from training.dataset import ContextWindowDataset, collate_fn
 
@@ -140,4 +142,33 @@ def test_reuses_training_dataset_and_collate_fn(tmp_path: Path) -> None:
     smoke_summary = run_dataset_smoke([npz_path], context=4, batch_size=2, device="cpu")
     assert smoke_summary["samples"] == 4
     assert smoke_summary["pred_shape"] == (2, 4, 16, 16)
+    assert smoke_summary["pred_dtype"] == "torch.float32"
+    assert smoke_summary["batch_context_dtype"] == "torch.float32"
     assert smoke_summary["prediction_type"] == "epsilon"
+    assert math.isfinite(float(smoke_summary["diffusion_loss"]))  # type: ignore[arg-type]
+
+
+def test_deterministic_tensor_forward_and_diffusion_loss() -> None:
+    torch.manual_seed(42)
+    model = ActionConditionedDiT(_small_config()).eval()
+
+    ctx = torch.linspace(-1.0, 1.0, 2 * 4 * 4 * 16 * 16, dtype=torch.float32).reshape(
+        2, 4, 4, 16, 16
+    )
+    target = torch.linspace(0.5, -0.5, 2 * 4 * 16 * 16, dtype=torch.float32).reshape(2, 4, 16, 16)
+    actions = torch.tensor([1, 3], dtype=torch.int64)
+    noise = torch.ones_like(target) * 0.25
+    timesteps = torch.tensor([10, 200], dtype=torch.int64)
+
+    noisy_target = add_diffusion_noise(target, noise, timesteps)
+    with torch.no_grad():
+        pred_1 = model(ctx, actions, noisy_target=noisy_target, timestep=timesteps)
+        pred_2 = model(ctx, actions, noisy_target=noisy_target, timestep=timesteps)
+        loss = F.mse_loss(pred_1, noise)
+
+    assert pred_1.shape == (2, 4, 16, 16)
+    assert pred_1.dtype == torch.float32
+    assert torch.equal(pred_1, pred_2)
+    assert loss.ndim == 0
+    assert torch.isfinite(loss)
+    assert float(loss.item()) > 0.0
