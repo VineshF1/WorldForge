@@ -1,0 +1,5 @@
+# Week 2 reconstruction branch (Day 9): CPU monocular depth + derived normals.
+# Model: depth-anything/Depth-Anything-V2-Small-hf (Apache-2.0, ~99 MB safetensors).
+# Weights download to the user's Hugging Face cache, never into the repo.
+torch==2.15.0
+transformers==5.27.1
