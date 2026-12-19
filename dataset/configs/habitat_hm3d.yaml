@@ -45,3 +45,9 @@ supported_actions:
   - TURN_RIGHT
 masked_actions: []
 pick_source: AI2-THOR
+# Defaults for dataset/record_hm3d.py; episode ids start at ep_1001 so latent
+# filenames never collide with Week 1 ep_0001/ep_0002.
+recorder:
+  episode_start_index: 1001
+  default_steps: 60
+  default_seed: 0
