@@ -1,11 +1,14 @@
-"""Photo upload endpoint: validate the photo spec, store locally, never log."""
+"""Photo upload and scene endpoints: validate, store locally, never log."""
 
+import json
+import re
 import uuid
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
@@ -18,6 +21,13 @@ EXIF_FOCAL_LENGTH = 37386
 
 _JPEG_MAGIC = b"\xff\xd8\xff"
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+_SCENE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SCENE_ASSETS = {
+    "scene.gltf": "model/gltf+json",
+    "mesh.bin": "application/octet-stream",
+    "texture.png": "image/png",
+}
 
 
 class SceneResponse(BaseModel):
@@ -118,3 +128,79 @@ async def create_scene(
         height=height,
         warnings=warnings,
     )
+
+
+def _scene_root(scene_id: str, uploads_dir: Path) -> Path:
+    """Resolve the scene directory, rejecting ids that could escape uploads_dir."""
+    if not _SCENE_ID_PATTERN.fullmatch(scene_id):
+        raise HTTPException(status_code=400, detail="Invalid scene id.")
+    return uploads_dir / scene_id / "scene"
+
+
+@router.get("/api/scenes/{scene_id}/scene")
+def get_scene(
+    scene_id: str,
+    uploads_dir: Annotated[Path, Depends(get_uploads_dir)],
+) -> dict[str, object]:
+    """Return the scene descriptor built by ``reconstruction.scene``.
+
+    Shape (also written to ``<scene>/scene/scene.json``)::
+
+        {
+          "scene_id": str, "representation": "layered_mesh", "ready": true,
+          "source": {"width": int, "height": int, "sha256": str},
+          "camera": {
+            "fov_degrees": float,          # horizontal, from the upload contract
+            "vertical_fov_degrees": float,
+            "aspect": float, "focal_px": float, "grid": [w, h],
+            "position": [0, 0, 0], "forward": [0, 0, -1], "up": [0, 1, 0]
+          },
+          "scale": {"mode": "relative", "near_m": float, "far_m": float,
+                    "note": str},
+          "mesh": {
+            "gltf": "scene.gltf", "buffer": "mesh.bin", "texture": "texture.png",
+            "vertices": int, "triangles": int, "layers": int,
+            "bounds": {"min": [x, y, z], "max": [x, y, z]}
+          },
+          "layers": [
+            {"index": int, "triangle_start": int, "triangle_count": int,
+             "depth_min": float, "depth_max": float, "mean_depth_m": float|null}
+          ],
+          "artifacts": {"scene.gltf": bytes, "mesh.bin": bytes,
+                        "texture.png": bytes},
+          "elapsed_ms": float
+        }
+
+    Assets are fetched from ``/api/scenes/{scene_id}/scene/{name}`` for the
+    three names in ``mesh``. ``layers[*].triangle_start``/``triangle_count``
+    index the glTF primitive's triangle order, so a viewer can draw one layer
+    with ``setDrawRange(start * 3, count * 3)``.
+    """
+    descriptor = _scene_root(scene_id, uploads_dir) / "scene.json"
+    if not descriptor.is_file():
+        raise HTTPException(
+            status_code=404, detail="Scene is not built for this scene id."
+        )
+    try:
+        return json.loads(descriptor.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=500, detail="Scene descriptor is unreadable."
+        ) from exc
+
+
+@router.get("/api/scenes/{scene_id}/scene/{asset}")
+def get_scene_asset(
+    scene_id: str,
+    asset: str,
+    uploads_dir: Annotated[Path, Depends(get_uploads_dir)],
+) -> FileResponse:
+    """Serve a whitelisted scene artifact (glTF, mesh buffer, texture)."""
+    if asset not in _SCENE_ASSETS:
+        raise HTTPException(status_code=404, detail="Unknown scene asset.")
+    path = _scene_root(scene_id, uploads_dir) / asset
+    if not path.is_file():
+        raise HTTPException(
+            status_code=404, detail="Scene asset is not built for this scene id."
+        )
+    return FileResponse(path, media_type=_SCENE_ASSETS[asset])
