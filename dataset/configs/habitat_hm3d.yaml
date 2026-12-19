@@ -1,0 +1,71 @@
+# Habitat-Sim + HM3D minival (Week 2). The action enum, fps, frame size,
+# episode layout, and manifest schema stay frozen by contracts.md section 1.
+env_id: habitat/hm3d-minival
+simulator: habitat-sim
+split: minival
+smoke_scene: 00800-TEEsavR23oF
+scenes:
+  - 00800-TEEsavR23oF
+  - 00801-HaxA7YrQdEC
+  - 00802-wcojb4TFT35
+  - 00803-k1cupFYWXJ6
+  - 00804-BHXhpBwSMLh
+  - 00805-SUHsP6z2gcJ
+  - 00806-tQ5s4ShP627
+  - 00807-rsggHU7g7dh
+  - 00808-y9hTuugGdiq
+  - 00809-Qpor2mEya8F
+fps: 10
+frame_size: [128, 128]
+observations:
+  - rgb
+  - depth
+# Canonical action -> recorder operation. NONE repeats the previous frame
+# without stepping the engine; RESET is only frame 0. MOVE_BACKWARD is a custom
+# forward step with a negative distance that must return a real frame.
+action_map:
+  NONE: no_step
+  MOVE_FORWARD: move_forward
+  MOVE_BACKWARD: move_backward
+  TURN_LEFT: turn_left
+  TURN_RIGHT: turn_right
+  RESET: env.reset()
+action_parameters:
+  forward_step_m: 0.25
+  backward_step_m: -0.25
+  turn_angle_deg: 30
+# Actions the HM3D nav recorder emits. RESET labels frame 0 only, so it is not
+# a sampled action. PICK_OBJECT is not recorded in plain HM3D nav scenes;
+# AI2-THOR remains the pick source. No custom action is masked.
+supported_actions:
+  - NONE
+  - MOVE_FORWARD
+  - MOVE_BACKWARD
+  - TURN_LEFT
+  - TURN_RIGHT
+masked_actions: []
+pick_source: AI2-THOR
+# Defaults for dataset/record_hm3d.py; episode ids start at ep_1001 so latent
+# filenames never collide with Week 1 ep_0001/ep_0002.
+recorder:
+  episode_start_index: 1001
+  default_steps: 60
+  default_seed: 0
+  max_backward_retries: 25
+# Day 10 scene-level train/val split. Episodes per scene are recorded with
+# deterministic seeds derived from each scene's position and episode offset;
+# every episode starts from the fixed seeded Habitat reset pose.
+train_val:
+  train_scenes:
+    - 00800-TEEsavR23oF
+    - 00801-HaxA7YrQdEC
+    - 00802-wcojb4TFT35
+    - 00803-k1cupFYWXJ6
+    - 00804-BHXhpBwSMLh
+    - 00805-SUHsP6z2gcJ
+    - 00806-tQ5s4ShP627
+  val_scenes:
+    - 00807-rsggHU7g7dh
+    - 00808-y9hTuugGdiq
+    - 00809-Qpor2mEya8F
+  episodes_per_scene: 3
