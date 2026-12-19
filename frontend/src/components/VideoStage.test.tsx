@@ -3,6 +3,14 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import VideoStage from './VideoStage'
 
+vi.mock('./SceneViewer', () => ({
+  default: ({ sceneId }: { sceneId: string }) => (
+    <div data-testid="mock-scene-viewer">
+      Scene {sceneId}
+    </div>
+  ),
+}))
+
 describe('VideoStage', () => {
   const defaultProps = {
     stream: null,
@@ -94,5 +102,68 @@ describe('VideoStage', () => {
     )
 
     expect(screen.getByText('MOVE FORWARD')).toBeInTheDocument()
+  })
+
+  it('displays the reconstructed scene when no stream is active', async () => {
+    const { container } = render(
+      <VideoStage
+        {...defaultProps}
+        sceneId="scene-123"
+      />,
+    )
+
+    expect(
+      await screen.findByTestId('mock-scene-viewer'),
+    ).toHaveTextContent('Scene scene-123')
+
+    expect(screen.queryByText('Waiting for stream')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
+
+    expect(
+      container.querySelector('canvas')?.style.visibility,
+    ).toBe('hidden')
+  })
+
+  it('prioritizes the active WebRTC stream over a loaded scene', () => {
+    const stream = {
+      getTracks: vi.fn(() => []),
+    } as unknown as MediaStream
+
+    const { container } = render(
+      <VideoStage
+        {...defaultProps}
+        stream={stream}
+        connectionStatus="connected"
+        sceneId="scene-123"
+      />,
+    )
+
+    expect(
+      screen.queryByTestId('mock-scene-viewer'),
+    ).not.toBeInTheDocument()
+
+    expect(
+      container.querySelector('canvas')?.style.visibility,
+    ).toBe('visible')
+
+    expect(container.querySelector('video')?.srcObject).toBe(stream)
+  })
+
+  it('keeps Reset enabled for a reconstructed scene when disconnected', () => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        sceneId="scene-123"
+      />,
+    )
+
+    const resetButton = screen.getByRole('button', { name: 'Reset' })
+
+    expect(resetButton).toBeEnabled()
+
+    fireEvent.click(resetButton)
+
+    expect(defaultProps.onReset).toHaveBeenCalledOnce()
+    expect(defaultProps.disconnect).toHaveBeenCalledOnce()
   })
 })

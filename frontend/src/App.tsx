@@ -61,6 +61,7 @@ function App() {
   const handleReset = () => {
     sendManualAction('RESET', seq + 1)
     reset()
+    setScene(null)
   }
 
   const handlePhotoChange = async (
@@ -169,6 +170,7 @@ function App() {
             connect={connect}
             disconnect={disconnect}
             onReset={handleReset}
+            sceneId={scene?.scene_id ?? null}
           />
         </StageErrorBoundary>
 

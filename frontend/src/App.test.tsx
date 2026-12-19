@@ -3,13 +3,18 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import App from './App'
 
-const { mockDataChannel } = vi.hoisted(() => ({
+const { mockDataChannel, mockUploadScene } = vi.hoisted(() => ({
   mockDataChannel: {
     readyState: 'open',
     send: vi.fn(),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   },
+  mockUploadScene: vi.fn(),
+}))
+
+vi.mock('./services/scenes', () => ({
+  uploadScene: mockUploadScene,
 }))
 
 vi.mock('./hooks/useWebRTC', () => ({
@@ -56,6 +61,29 @@ const createTestImage = (
   }
 }
 
+const selectValidPhoto = async () => {
+  const { file, bitmap } = createTestImage(
+    'upload-room.jpg',
+    'image/jpeg',
+    1920,
+    1080,
+  )
+
+  vi.mocked(createImageBitmap).mockResolvedValue(
+    bitmap as ImageBitmap,
+  )
+
+  fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), {
+    target: { files: [file] },
+  })
+
+  await waitFor(() => {
+    expect(screen.getByText(/Selected: upload-room\.jpg/)).toBeInTheDocument()
+  })
+
+  return file
+}
+
 describe('WorldForge Dashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -91,9 +119,9 @@ describe('WorldForge Dashboard', () => {
   it('displays the required connection status and telemetry', () => {
     const { container } = render(<App />)
 
-    expect(
-      container.querySelector('.connection'),
-    ).toHaveTextContent('connected')
+    expect(container.querySelector('.connection')).toHaveTextContent(
+      'connected',
+    )
 
     expect(screen.getByText('FPS')).toBeInTheDocument()
     expect(screen.getByText('Latency')).toBeInTheDocument()
@@ -124,6 +152,7 @@ describe('Photo upload form', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubGlobal('createImageBitmap', vi.fn())
+    mockUploadScene.mockReset()
   })
 
   it('renders the photo upload form and privacy statement', () => {
@@ -135,7 +164,7 @@ describe('Photo upload form', () => {
 
     expect(
       screen.getByText(
-        /photos remain on this machine until you explicitly upload them\. Uploaded photos are stored locally by the backend and are not logged/i
+        /photos remain on this machine until you explicitly upload them\. Uploaded photos are stored locally by the backend and are not logged/i,
       ),
     ).toBeInTheDocument()
   })
@@ -280,7 +309,9 @@ describe('Photo upload form', () => {
       expect(screen.getByText(/private-room\.png/)).toBeInTheDocument()
     })
 
-    expect(screen.queryByText(/synthetic image data/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/synthetic image data/),
+    ).not.toBeInTheDocument()
   })
 
   it('keeps the existing dashboard controls and status intact', () => {
@@ -294,5 +325,127 @@ describe('Photo upload form', () => {
     expect(
       screen.getByRole('button', { name: 'Reset' }),
     ).toBeInTheDocument()
+  })
+
+  it('uploads a valid photo and displays the returned scene details', async () => {
+    mockUploadScene.mockResolvedValue({
+      scene_id: 'scene-test-123',
+      width: 1920,
+      height: 1080,
+      warnings: [],
+    })
+
+    render(<App />)
+
+    const file = await selectValidPhoto()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+
+    expect(mockUploadScene).toHaveBeenCalledWith(file)
+
+    expect(
+      await screen.findByText('Scene ID: scene-test-123'),
+    ).toBeInTheDocument()
+
+    expect(
+      screen.getByText('Dimensions: 1920 × 1080'),
+    ).toBeInTheDocument()
+
+    expect(
+      screen.getByText('Photo uploaded successfully.'),
+    ).toBeInTheDocument()
+  })
+
+  it('displays upload progress and disables the upload button while uploading', async () => {
+    let finishUpload!: () => void
+
+    mockUploadScene.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishUpload = () =>
+            resolve({
+              scene_id: 'scene-pending-test',
+              width: 1920,
+              height: 1080,
+              warnings: [],
+            })
+        }),
+    )
+
+    render(<App />)
+
+    await selectValidPhoto()
+
+    const uploadButton = screen.getByRole('button', {
+      name: 'Upload photo',
+    })
+
+    fireEvent.click(uploadButton)
+
+    expect(uploadButton).toBeDisabled()
+
+    expect(
+      screen.getByText('Uploading and preparing scene...'),
+    ).toBeInTheDocument()
+
+    finishUpload()
+
+    await waitFor(() => {
+      expect(uploadButton).toBeEnabled()
+    })
+
+    expect(
+      screen.getByText('Scene ID: scene-pending-test'),
+    ).toBeInTheDocument()
+  })
+
+  it('displays the backend validation error when upload fails', async () => {
+    mockUploadScene.mockRejectedValue(
+      new Error('Photo is too small for reconstruction.'),
+    )
+
+    render(<App />)
+
+    await selectValidPhoto()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Photo is too small for reconstruction.',
+    )
+
+    expect(
+      screen.getByRole('button', { name: 'Upload photo' }),
+    ).toBeEnabled()
+  })
+
+  it('displays the network error when the upload request cannot connect', async () => {
+    mockUploadScene.mockRejectedValue(
+      new TypeError('Failed to fetch'),
+    )
+
+    render(<App />)
+
+    await selectValidPhoto()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Failed to fetch',
+    )
+  })
+
+  it('uses the fallback message for an unexpected upload failure', async () => {
+    mockUploadScene.mockRejectedValue('unexpected upload failure')
+
+    render(<App />)
+
+    await selectValidPhoto()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Photo upload failed. Please try again.',
+    )
   })
 })
