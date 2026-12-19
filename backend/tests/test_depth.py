@@ -147,7 +147,9 @@ def test_cli_prints_json_for_a_scene(tmp_path, monkeypatch, capsys):
     scene_dir.mkdir()
     _photo(scene_dir / "source.png")
     monkeypatch.setattr(
-        depth_mod, "load_model", lambda model_id=MODEL_ID: FakeDepthModel(_ramp())
+        depth_mod,
+        "load_model",
+        lambda model_id=MODEL_ID, device="cpu": FakeDepthModel(_ramp()),
     )
 
     assert depth_mod.main(["--scene-dir", str(scene_dir)]) == 0
@@ -156,3 +158,36 @@ def test_cli_prints_json_for_a_scene(tmp_path, monkeypatch, capsys):
     assert payload["scene_id"] == "scene_cli"
     assert payload["depth_shape"] == [48, 64]
     assert (scene_dir / "normals.png").is_file()
+
+
+def test_pipeline_device_maps_cpu_cuda_and_indices():
+    assert depth_mod.pipeline_device("cpu") == -1
+    assert depth_mod.pipeline_device("cuda") == 0
+    assert depth_mod.pipeline_device("cuda:1") == 1
+    assert depth_mod.pipeline_device(2) == 2
+    with pytest.raises(ValueError):
+        depth_mod.pipeline_device("tpu")
+
+
+def test_cli_device_flag_reaches_load_model(tmp_path, monkeypatch, capsys):
+    scene_dir = tmp_path / "scene_gpu"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    seen: dict[str, object] = {}
+
+    def fake_load(model_id=MODEL_ID, device="cpu"):
+        seen["model_id"] = model_id
+        seen["device"] = device
+        return FakeDepthModel(_ramp())
+
+    monkeypatch.setattr(depth_mod, "load_model", fake_load)
+
+    assert (
+        depth_mod.main(
+            ["--scene-dir", str(scene_dir), "--model-id", "some/model", "--device", "cuda"]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert seen == {"model_id": "some/model", "device": "cuda"}
