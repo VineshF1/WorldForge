@@ -12,20 +12,31 @@ from PIL import Image
 from dataset.record_hm3d import (
     build_control_specs,
     build_parser,
+    build_split_schedule,
     load_config,
     normalise_rgb,
     record_episode,
+    record_schedule,
     validate_episode_id,
     validate_recording_config,
+    validate_train_val_config,
 )
 
 
 class FakeHM3DEngine:
     """Engine stand-in: no simulator, deterministic pose and RGB/depth."""
 
-    def __init__(self, *, with_depth: bool = True, noop_backward: bool = False):
+    def __init__(
+        self,
+        *,
+        with_depth: bool = True,
+        noop_backward: bool = False,
+        noop_backward_first: int = 0,
+    ):
         self.with_depth = with_depth
         self.noop_backward = noop_backward
+        self.noop_backward_first = noop_backward_first
+        self.backward_calls = 0
         self.reset_calls = 0
         self.step_actions: list[str] = []
         self.closed = False
@@ -59,7 +70,11 @@ class FakeHM3DEngine:
         if action == "MOVE_FORWARD":
             self._pose[0] += 0.25
         elif action == "MOVE_BACKWARD":
-            if not self.noop_backward:
+            self.backward_calls += 1
+            if (
+                not self.noop_backward
+                and self.backward_calls > self.noop_backward_first
+            ):
                 self._pose[0] -= 0.25
         elif action in ("TURN_LEFT", "TURN_RIGHT"):
             self._pose[2] += 0.5 if action == "TURN_LEFT" else -0.5
@@ -86,6 +101,7 @@ def _record(
     save_depth: bool = False,
     supported_actions: list[str] | None = None,
     episode_id: str = "ep_1001",
+    max_backward_retries: int = 0,
 ):
     config = load_config()
     if supported_actions is None:
@@ -104,6 +120,7 @@ def _record(
         supported_actions=supported_actions,
         engine_factory=lambda: engine,
         save_depth_flag=save_depth,
+        max_backward_retries=max_backward_retries,
     )
     return summary, engine, tmp_path / "hm3d"
 
@@ -144,12 +161,14 @@ def test_config_recorder_defaults() -> None:
         "episode_start_index": 1001,
         "default_steps": 60,
         "default_seed": 0,
+        "max_backward_retries": 25,
     }
     parser = build_parser(config)
     args = parser.parse_args([])
     assert args.episode_id == "ep_1001"
     assert args.steps == 60
     assert args.seed == 0
+    assert args.max_backward_retries == 25
     assert args.fps == 10
     assert tuple(args.frame_size) == (128, 128)
     assert args.scene == "00800-TEEsavR23oF"
@@ -221,6 +240,40 @@ def test_move_backward_moves_pose_and_noop_fails(tmp_path: Path) -> None:
     assert engine.closed is True
 
 
+def test_blocked_backward_retries_without_recording_noop(
+    tmp_path: Path,
+) -> None:
+    engine = FakeHM3DEngine(noop_backward_first=1)
+    summary, _, out = _record(
+        tmp_path, engine=engine, seed=0, steps=60, max_backward_retries=1
+    )
+    assert summary["frames"] == 60
+    assert summary["backward_retries"] == 1
+    assert summary["max_backward_retries"] == 1
+    assert len(summary["backward_moves"]) == summary["histogram"]["MOVE_BACKWARD"]
+    assert all(move == pytest.approx(0.25, abs=1e-6)
+               for move in summary["backward_moves"])
+    payload = json.loads(
+        (out / "ep_1001" / "actions.json").read_text(encoding="utf-8")
+    )
+    assert [entry["frame"] for entry in payload["actions"]] == list(range(60))
+    assert payload["actions"][0] == {"frame": 0, "action": "RESET"}
+    assert len(engine.step_actions) == 60
+    assert len(payload["actions"]) == 60
+
+    blocked = FakeHM3DEngine(noop_backward=True)
+    with pytest.raises(RuntimeError, match="after 3 attempt"):
+        _record(
+            tmp_path / "exhausted",
+            engine=blocked,
+            seed=0,
+            steps=5,
+            supported_actions=["MOVE_BACKWARD"],
+            max_backward_retries=2,
+        )
+    assert blocked.closed is True
+
+
 def test_save_depth_writes_only_under_depth_dir(tmp_path: Path) -> None:
     summary, _, out = _record(
         tmp_path, seed=0, steps=10, save_depth=True
@@ -252,3 +305,90 @@ def test_normalise_rgb_resizes_to_contract_frame_size() -> None:
     normalised = normalise_rgb(source, 12, 8)
     assert normalised.shape == (8, 12, 3)
     assert normalised.dtype == np.uint8
+
+
+def test_train_val_config_is_disjoint_and_covers_all_scenes() -> None:
+    config = load_config()
+    train_val = validate_train_val_config(config)
+    assert len(train_val["train_scenes"]) == 7
+    assert len(train_val["val_scenes"]) == 3
+    assert set(train_val["train_scenes"]).isdisjoint(train_val["val_scenes"])
+    assert set(train_val["train_scenes"]) | set(train_val["val_scenes"]) == set(
+        config["scenes"]
+    )
+    assert train_val["episodes_per_scene"] == 3
+
+
+def test_split_schedule_is_stable_and_split_scoped() -> None:
+    config = load_config()
+    all_plan = build_split_schedule(config, split="all")
+    assert len(all_plan) == 30
+    assert [plan["episode_id"] for plan in all_plan] == [
+        f"ep_{index:04d}" for index in range(1001, 1031)
+    ]
+    assert len({plan["episode_id"] for plan in all_plan}) == 30
+    assert [plan["seed"] for plan in all_plan] == list(range(30))
+    per_scene: dict[str, int] = {}
+    for plan in all_plan:
+        per_scene[plan["scene"]] = per_scene.get(plan["scene"], 0) + 1
+    assert set(per_scene.values()) == {3}
+
+    train_plan = build_split_schedule(config, split="train")
+    val_plan = build_split_schedule(config, split="val")
+    assert [plan["episode_id"] for plan in train_plan] == [
+        f"ep_{index:04d}" for index in range(1001, 1022)
+    ]
+    assert [plan["episode_id"] for plan in val_plan] == [
+        f"ep_{index:04d}" for index in range(1022, 1031)
+    ]
+    assert all(plan["split"] == "train" for plan in train_plan)
+    assert all(plan["split"] == "val" for plan in val_plan)
+    assert {plan["scene"] for plan in train_plan} == set(
+        config["train_val"]["train_scenes"]
+    )
+    assert {plan["scene"] for plan in val_plan} == set(
+        config["train_val"]["val_scenes"]
+    )
+    assert all_plan == build_split_schedule(config, split="all")
+
+    parser = build_parser(config)
+    args = parser.parse_args(["--split", "all"])
+    assert args.split == "all"
+    assert args.episodes_per_scene is None
+
+
+def test_record_schedule_records_each_planned_episode(tmp_path: Path) -> None:
+    config = load_config()
+    schedule = build_split_schedule(config, split="train")[:2]
+    engines: list[FakeHM3DEngine] = []
+
+    def engine_factory_for(_plan: dict):
+        def factory() -> FakeHM3DEngine:
+            engine = FakeHM3DEngine()
+            engines.append(engine)
+            return engine
+
+        return factory
+
+    summaries = record_schedule(
+        schedule=schedule,
+        steps=5,
+        fps=int(config["fps"]),
+        out=tmp_path / "hm3d",
+        width=12,
+        height=8,
+        supported_actions=validate_recording_config(config),
+        engine_factory_for=engine_factory_for,
+    )
+    assert [summary["episode_id"] for summary in summaries] == [
+        "ep_1001",
+        "ep_1002",
+    ]
+    assert all(summary["split"] == "train" for summary in summaries)
+    assert all(summary["frames"] == 5 for summary in summaries)
+    assert len(engines) == 2
+    assert all(engine.closed for engine in engines)
+    assert sorted(path.name for path in (tmp_path / "hm3d").iterdir()) == [
+        "ep_1001",
+        "ep_1002",
+    ]

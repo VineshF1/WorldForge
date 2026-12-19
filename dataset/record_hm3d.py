@@ -142,6 +142,104 @@ def validate_recording_config(config: dict) -> list[str]:
     return list(supported)
 
 
+def validate_train_val_config(config: dict) -> dict:
+    """Validate the scene-level train/val recording plan in the config."""
+    train_val = config.get("train_val")
+    if not isinstance(train_val, dict):
+        raise TypeError("config train_val must be a mapping")
+    scenes = config.get("scenes")
+    if not isinstance(scenes, list) or not scenes:
+        raise ValueError("config scenes must be a non-empty list")
+    for key in ("train_scenes", "val_scenes"):
+        split_scenes = train_val.get(key)
+        if not isinstance(split_scenes, list) or not split_scenes:
+            raise ValueError(f"config train_val.{key} must be a non-empty list")
+        if len(set(split_scenes)) != len(split_scenes):
+            raise ValueError(f"config train_val.{key} contains duplicates")
+        unknown = [scene for scene in split_scenes if scene not in scenes]
+        if unknown:
+            raise ValueError(
+                f"config train_val.{key} has scenes not in config scenes: "
+                f"{unknown}"
+            )
+    train = set(train_val["train_scenes"])
+    val = set(train_val["val_scenes"])
+    overlap = sorted(train & val)
+    if overlap:
+        raise ValueError(f"train/val scenes must be disjoint: {overlap}")
+    unassigned = [scene for scene in scenes if scene not in train | val]
+    if unassigned:
+        raise ValueError(
+            f"every config scene must be in train or val: unassigned={unassigned}"
+        )
+    episodes_per_scene = train_val.get("episodes_per_scene")
+    if (
+        isinstance(episodes_per_scene, bool)
+        or not isinstance(episodes_per_scene, int)
+        or episodes_per_scene < 1
+    ):
+        raise ValueError(
+            "config train_val.episodes_per_scene must be a positive integer"
+        )
+    return train_val
+
+
+def build_split_schedule(
+    config: dict,
+    *,
+    split: str = "all",
+    episodes_per_scene: int | None = None,
+) -> list[dict]:
+    """Build a deterministic episode schedule for the train/val scenes.
+
+    Episode ids are derived from the scene's position in ``config["scenes"]``
+    so running ``train``, ``val``, or ``all`` separately yields stable ids:
+    ``start_index + scene_index * episodes_per_scene + episode_offset``.
+    Seeds follow the same offset from the configured base seed.
+    """
+    train_val = validate_train_val_config(config)
+    if split not in ("train", "val", "all"):
+        raise ValueError(f"split must be train, val, or all, got {split!r}")
+    if episodes_per_scene is None:
+        episodes_per_scene = train_val["episodes_per_scene"]
+    if (
+        isinstance(episodes_per_scene, bool)
+        or not isinstance(episodes_per_scene, int)
+        or episodes_per_scene < 1
+    ):
+        raise ValueError("episodes_per_scene must be a positive integer")
+    recorder = config.get("recorder") or {}
+    start_index = int(recorder.get("episode_start_index", MIN_EPISODE_INDEX))
+    base_seed = int(recorder.get("default_seed", 0))
+    scenes = list(config["scenes"])
+    if split == "train":
+        selected = [(scene, "train") for scene in train_val["train_scenes"]]
+    elif split == "val":
+        selected = [(scene, "val") for scene in train_val["val_scenes"]]
+    else:
+        selected = [
+            *[(scene, "train") for scene in train_val["train_scenes"]],
+            *[(scene, "val") for scene in train_val["val_scenes"]],
+        ]
+    schedule: list[dict] = []
+    for scene, split_name in selected:
+        scene_index = scenes.index(scene)
+        for offset in range(episodes_per_scene):
+            position = scene_index * episodes_per_scene + offset
+            episode_index = start_index + position
+            schedule.append(
+                {
+                    "episode_id": f"ep_{episode_index:04d}",
+                    "episode_index": episode_index,
+                    "scene": scene,
+                    "split": split_name,
+                    "seed": base_seed + position,
+                }
+            )
+    schedule.sort(key=lambda item: item["episode_index"])
+    return schedule
+
+
 def resolve_scene_glb(hm3d_root: Path, config: dict, scene: str) -> Path:
     """Return the scene GLB, accepting either a split root or flat extract."""
     root = Path(hm3d_root)
@@ -348,18 +446,30 @@ def record_episode(
     supported_actions: list[str],
     engine_factory,
     save_depth_flag: bool = False,
+    max_backward_retries: int = 0,
 ) -> dict:
     """Record one episode through a small engine protocol.
 
     The engine must provide ``reset()``, ``step(action)``, ``pose()``, and
     ``close()``; observations are mappings containing ``rgb`` and, when
     ``save_depth_flag`` is set, ``depth``.
+
+    ``max_backward_retries`` allows a blocked ``MOVE_BACKWARD`` (pose moved by
+    at most ``POSITION_TOLERANCE_M``) to be resampled before the frame is
+    recorded. Failed backward attempts are never written as actions/frames;
+    exceeding the per-frame retry limit raises ``RuntimeError``.
     """
     validate_episode_id(episode_id)
     if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
         raise ValueError("--steps must be a positive integer")
     if isinstance(fps, bool) or not isinstance(fps, int) or fps < 1:
         raise ValueError("--fps must be a positive integer")
+    if (
+        isinstance(max_backward_retries, bool)
+        or not isinstance(max_backward_retries, int)
+        or max_backward_retries < 0
+    ):
+        raise ValueError("max_backward_retries must be a non-negative integer")
     if width < 1 or height < 1:
         raise ValueError("frame size values must be positive")
     supported = list(supported_actions)
@@ -407,11 +517,16 @@ def record_episode(
         actions = [{"frame": 0, "action": "RESET"}]
         histogram = {action: 0 for action in supported}
         backward_moves: list[float] = []
+        backward_retries = 0
         rng = random.Random(seed)
 
         for step in range(1, steps):
-            canonical = rng.choice(supported)
-            if canonical == "MOVE_BACKWARD":
+            frame_retries = 0
+            while True:
+                canonical = rng.choice(supported)
+                if canonical != "MOVE_BACKWARD":
+                    observations = engine.step(canonical)
+                    break
                 before = np.asarray(engine.pose(), dtype=np.float64).copy()
                 observations = engine.step(canonical)
                 after = np.asarray(engine.pose(), dtype=np.float64).copy()
@@ -426,15 +541,19 @@ def record_episode(
                     )
                 moved = float(np.linalg.norm(after - before))
                 if moved <= POSITION_TOLERANCE_M:
-                    raise RuntimeError(
-                        f"{episode_id}: MOVE_BACKWARD at frame {step} was a "
-                        f"no-op (moved={moved:.6f} m <= "
-                        f"{POSITION_TOLERANCE_M} m); refusing to record a "
-                        "fake backward step"
-                    )
+                    backward_retries += 1
+                    frame_retries += 1
+                    if frame_retries > max_backward_retries:
+                        raise RuntimeError(
+                            f"{episode_id}: MOVE_BACKWARD at frame {step} was "
+                            f"a no-op (moved={moved:.6f} m <= "
+                            f"{POSITION_TOLERANCE_M} m) after "
+                            f"{frame_retries} attempt(s); refusing to record "
+                            "a fake backward step"
+                        )
+                    continue
                 backward_moves.append(moved)
-            else:
-                observations = engine.step(canonical)
+                break
 
             rgb = normalise_rgb(
                 _require_obs(observations, "rgb", episode_id), width, height
@@ -477,6 +596,8 @@ def record_episode(
             "seed": seed,
             "histogram": histogram,
             "backward_moves": backward_moves,
+            "backward_retries": backward_retries,
+            "max_backward_retries": max_backward_retries,
             "start_pose": start_pose.tolist(),
             "end_pose": end_pose.tolist(),
             "depth_saved": bool(save_depth_flag),
@@ -490,6 +611,43 @@ def record_episode(
                 print(f"Failed to close {episode_id} engine: {error!r}")
 
 
+def record_schedule(
+    *,
+    schedule: list[dict],
+    steps: int,
+    fps: int,
+    out: Path,
+    width: int,
+    height: int,
+    supported_actions: list[str],
+    engine_factory_for,
+    save_depth_flag: bool = False,
+    max_backward_retries: int = 0,
+) -> list[dict]:
+    """Record every planned episode, returning one summary per episode."""
+    if not schedule:
+        raise ValueError("schedule must not be empty")
+    summaries: list[dict] = []
+    for plan in schedule:
+        summary = record_episode(
+            episode_id=plan["episode_id"],
+            scene=plan["scene"],
+            steps=steps,
+            fps=fps,
+            out=out,
+            seed=int(plan["seed"]),
+            width=width,
+            height=height,
+            supported_actions=supported_actions,
+            engine_factory=engine_factory_for(plan),
+            save_depth_flag=save_depth_flag,
+            max_backward_retries=max_backward_retries,
+        )
+        summary["split"] = plan["split"]
+        summaries.append(summary)
+    return summaries
+
+
 def print_summary(summary: dict) -> None:
     backward_moves = summary["backward_moves"]
     if backward_moves:
@@ -500,13 +658,17 @@ def print_summary(summary: dict) -> None:
         )
     else:
         backward_detail = "backward_steps=0"
+    split_prefix = (
+        f"[{summary['split']}] " if summary.get("split") else ""
+    )
     print(
-        f"{summary['episode_id']}: scene={summary['scene']} "
+        f"{split_prefix}{summary['episode_id']}: scene={summary['scene']} "
         f"frames={summary['frames']} actions={summary['actions']} "
         f"fps={summary['fps']} size={summary['width']}x{summary['height']} "
         f"seed={summary['seed']} "
         f"depth={'yes' if summary['depth_saved'] else 'no'} "
         f"histogram={summary['histogram']} {backward_detail} "
+        f"backward_retries={summary['backward_retries']} "
         f"start_pose={np.round(summary['start_pose'], 4).tolist()} "
         f"end_pose={np.round(summary['end_pose'], 4).tolist()} "
         f"wall_clock_s={summary['wall_clock_s']:.2f}"
@@ -538,6 +700,28 @@ def build_parser(config: dict) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--seed", type=int, default=int(recorder.get("default_seed", 0))
+    )
+    parser.add_argument(
+        "--split",
+        choices=("train", "val", "all"),
+        default=None,
+        help="Record configured train/val scenes (ignores --scene and "
+        "--episode-id); episode ids continue from the config start index.",
+    )
+    parser.add_argument(
+        "--episodes-per-scene",
+        type=int,
+        default=None,
+        help="Episodes per scene with --split (default config "
+        "train_val.episodes_per_scene).",
+    )
+    parser.add_argument(
+        "--max-backward-retries",
+        type=int,
+        default=int(recorder.get("max_backward_retries", 0)),
+        help="Per-frame resamples allowed when MOVE_BACKWARD is blocked "
+        "(default config recorder.max_backward_retries); failed attempts "
+        "are never recorded.",
     )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--hm3d-root", type=Path, default=DEFAULT_HM3D_ROOT)
@@ -576,7 +760,6 @@ def main(argv: list[str] | None = None) -> int:
             f"--frame-size must match config frame_size {expected_size}, "
             f"got {list(args.frame_size)}"
         )
-    validate_episode_id(args.episode_id)
 
     gpu_device_id = args.gpu_device_id
     if args.wsl_d3d12:
@@ -589,6 +772,61 @@ def main(argv: list[str] | None = None) -> int:
         gpu_device_id = 0
 
     width, height = int(args.frame_size[0]), int(args.frame_size[1])
+
+    if args.split is not None:
+        schedule = build_split_schedule(
+            config,
+            split=args.split,
+            episodes_per_scene=args.episodes_per_scene,
+        )
+
+        def engine_factory_for(plan: dict):
+            def factory():
+                return HabitatSimEngine(
+                    scene=plan["scene"],
+                    hm3d_root=args.hm3d_root,
+                    config=config,
+                    seed=int(plan["seed"]),
+                    frame_size=(width, height),
+                    gpu_device_id=gpu_device_id,
+                )
+
+            return factory
+
+        batch_started = time.perf_counter()
+        summaries = record_schedule(
+            schedule=schedule,
+            steps=args.steps,
+            fps=args.fps,
+            out=args.out,
+            width=width,
+            height=height,
+            supported_actions=supported_actions,
+            engine_factory_for=engine_factory_for,
+            save_depth_flag=args.save_depth,
+            max_backward_retries=args.max_backward_retries,
+        )
+        batch_elapsed_s = time.perf_counter() - batch_started
+        for summary in summaries:
+            print_summary(summary)
+        train_summaries = [s for s in summaries if s["split"] == "train"]
+        val_summaries = [s for s in summaries if s["split"] == "val"]
+        print(
+            f"split_summary: split={args.split} scenes="
+            f"{len({s['scene'] for s in summaries})} episodes={len(summaries)} "
+            f"frames={sum(s['frames'] for s in summaries)} "
+            f"train_episodes={len(train_summaries)} "
+            f"train_frames={sum(s['frames'] for s in train_summaries)} "
+            f"val_episodes={len(val_summaries)} "
+            f"val_frames={sum(s['frames'] for s in val_summaries)} "
+            f"batch_wall_clock_s={batch_elapsed_s:.2f} "
+            f"episode_wall_clock_sum_s="
+            f"{sum(s['wall_clock_s'] for s in summaries):.2f} "
+            f"backward_retries={sum(s['backward_retries'] for s in summaries)}"
+        )
+        return 0
+
+    validate_episode_id(args.episode_id)
 
     def engine_factory():
         return HabitatSimEngine(
@@ -612,6 +850,7 @@ def main(argv: list[str] | None = None) -> int:
         supported_actions=supported_actions,
         engine_factory=engine_factory,
         save_depth_flag=args.save_depth,
+        max_backward_retries=args.max_backward_retries,
     )
     print_summary(summary)
     return 0

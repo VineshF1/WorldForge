@@ -51,3 +51,21 @@ recorder:
   episode_start_index: 1001
   default_steps: 60
   default_seed: 0
+  max_backward_retries: 25
+# Day 10 scene-level train/val split. Episodes per scene are recorded with
+# deterministic seeds derived from each scene's position and episode offset;
+# every episode starts from the fixed seeded Habitat reset pose.
+train_val:
+  train_scenes:
+    - 00800-TEEsavR23oF
+    - 00801-HaxA7YrQdEC
+    - 00802-wcojb4TFT35
+    - 00803-k1cupFYWXJ6
+    - 00804-BHXhpBwSMLh
+    - 00805-SUHsP6z2gcJ
+    - 00806-tQ5s4ShP627
+  val_scenes:
+    - 00807-rsggHU7g7dh
+    - 00808-y9hTuugGdiq
+    - 00809-Qpor2mEya8F
+  episodes_per_scene: 3
