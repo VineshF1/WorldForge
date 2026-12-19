@@ -1,4 +1,12 @@
-ai2thor
-pillow
-numpy
-pyyaml
+# Pinned from the actually installed packages (do not guess pins).
+# WSL2 Ubuntu-22.04 conda env `worldforge` (Habitat-Sim/Lab, GPU host):
+#   habitat-sim==0.3.3, habitat-lab==0.3.320260507,
+#   pillow==11.3.0, numpy==1.26.4, pyyaml==6.0.2
+# Windows AI2-THOR host:
+#   ai2thor==5.0.0
+ai2thor==5.0.0
+habitat-sim==0.3.3
+habitat-lab==0.3.320260507
+pillow==11.3.0
+numpy==1.26.4
+pyyaml==6.0.2
