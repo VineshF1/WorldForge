@@ -34,10 +34,26 @@ def find_source(scene_dir: Path) -> Path:
     raise FileNotFoundError(f"no source.jpg or source.png in {scene_dir}")
 
 
-def load_model(model_id: str = MODEL_ID):
+def pipeline_device(device: str | int) -> int:
+    """Map 'cpu'/'cuda'/'cuda:N' (or an int) to a transformers pipeline device."""
+    if isinstance(device, int):
+        return device
+    normalized = device.strip().lower()
+    if normalized == "cpu":
+        return -1
+    if normalized in ("cuda", "gpu"):
+        return 0
+    if normalized.startswith(("cuda:", "gpu:")):
+        index = normalized.split(":", 1)[1]
+        if index.isdigit():
+            return int(index)
+    raise ValueError(f"unsupported device {device!r}; use 'cpu', 'cuda', or 'cuda:N'")
+
+
+def load_model(model_id: str = MODEL_ID, device: str | int = "cpu"):
     from transformers import pipeline
 
-    return pipeline("depth-estimation", model=model_id, device=-1)
+    return pipeline("depth-estimation", model=model_id, device=pipeline_device(device))
 
 
 def depth_to_array(output: object) -> np.ndarray:
@@ -101,11 +117,12 @@ def run(
     scene_dir: Path,
     model: object | None = None,
     model_id: str = MODEL_ID,
+    device: str | int = "cpu",
 ) -> dict[str, object]:
     scene_dir = Path(scene_dir)
     source = find_source(scene_dir)
     if model is None:
-        model = load_model(model_id)
+        model = load_model(model_id, device=device)
 
     with Image.open(source) as image:
         rgb = image.convert("RGB")
@@ -145,9 +162,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--scene-dir", type=Path, required=True)
     parser.add_argument("--model-id", default=MODEL_ID)
+    parser.add_argument("--device", default="cpu", help="'cpu', 'cuda', or 'cuda:N'")
     args = parser.parse_args(argv)
 
-    result = run(args.scene_dir, model_id=args.model_id)
+    result = run(args.scene_dir, model_id=args.model_id, device=args.device)
     print(json.dumps(result, indent=2))
     return 0
 
