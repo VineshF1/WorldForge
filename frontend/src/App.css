@@ -108,7 +108,11 @@ body {
 }
 
 .stage {
+  position: sticky;
+  top: clamp(16px, 2.2vw, 28px);
+  align-self: start;
   display: flex;
+  height: calc(100dvh - 2 * clamp(16px, 2.2vw, 28px));
   min-height: 0;
 }
 
@@ -345,6 +349,12 @@ kbd {
   .layout {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .stage {
+    position: static;
+    align-self: stretch;
+    height: auto;
   }
 
   .rail {
