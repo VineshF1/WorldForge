@@ -10,7 +10,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from models.dit import ActionConditionedDiT, DiTConfig
+from models.dit.model import ActionConditionedDiT, DiTConfig
 from models.vae.latent_io import REQUIRED_KEYS, load_latents
 from training.dataset import ContextWindowDataset, EpisodeLatents, collate_fn
 

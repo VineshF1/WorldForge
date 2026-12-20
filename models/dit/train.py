@@ -166,6 +166,7 @@ def train_dit(
         "final_loss": losses[-1],
         "seed": seed,
         "episodes": [ep.episode_id for ep in episodes],
+        "data_list": [str(path) for path in latent_paths],
     }
     try:
         torch.save(payload, tmp_path)
