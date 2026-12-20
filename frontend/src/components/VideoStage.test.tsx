@@ -117,11 +117,39 @@ describe('VideoStage', () => {
     ).toHaveTextContent('Scene scene-123')
 
     expect(screen.queryByText('Waiting for stream')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
 
     expect(
       container.querySelector('canvas')?.style.visibility,
     ).toBe('hidden')
+  })
+
+  it('calls connect when Start is clicked over a displayed scene', async () => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        sceneId="scene-123"
+      />,
+    )
+
+    expect(await screen.findByTestId('mock-scene-viewer')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+
+    expect(defaultProps.connect).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the connecting status and disables Start over a displayed scene', async () => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        connectionStatus="connecting"
+        sceneId="scene-123"
+      />,
+    )
+
+    expect(await screen.findByTestId('mock-scene-viewer')).toBeInTheDocument()
+    expect(screen.getByText('Connecting to backend...')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled()
   })
 
   it('prioritizes the active WebRTC stream over a loaded scene', () => {

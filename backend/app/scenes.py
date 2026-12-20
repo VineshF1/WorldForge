@@ -1,7 +1,6 @@
 """Photo upload and scene endpoints: validate, store locally, never log."""
 
 import json
-import re
 import uuid
 from io import BytesIO
 from pathlib import Path
@@ -12,17 +11,17 @@ from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
+from backend.app.active_scene import SCENE_ID_PATTERN, set_active_scene
 from backend.app.config import get_settings
+from reconstruction.scene import horizontal_fov_from_exif
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MIN_LONG_SIDE = 1024
 ASSUMED_FOV_DEGREES = 65
-EXIF_FOCAL_LENGTH = 37386
 
 _JPEG_MAGIC = b"\xff\xd8\xff"
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
-_SCENE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SCENE_ASSETS = {
     "scene.gltf": "model/gltf+json",
     "mesh.bin": "application/octet-stream",
@@ -63,11 +62,12 @@ def _read_photo(data: bytes) -> tuple[str, int, int, list[str]]:
             status_code=400, detail="Upload must be a JPEG or PNG image."
         )
 
+    measured_fov: float | None = None
     try:
         with Image.open(BytesIO(data)) as image:
             image.load()
             width, height = image.size
-            focal_length = image.getexif().get(EXIF_FOCAL_LENGTH)
+            measured_fov = horizontal_fov_from_exif(image)
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
         raise HTTPException(
             status_code=400,
@@ -85,10 +85,10 @@ def _read_photo(data: bytes) -> tuple[str, int, int, list[str]]:
         )
 
     warnings: list[str] = []
-    if focal_length is None:
+    if measured_fov is None:
         warnings.append(
-            f"No EXIF focal length; assuming ~{ASSUMED_FOV_DEGREES}\u00b0 "
-            "horizontal field of view."
+            "FOV assumed: no usable EXIF focal length and sensor width; "
+            f"using ~{ASSUMED_FOV_DEGREES}\u00b0 horizontal field of view."
         )
     return extension, width, height, warnings
 
@@ -132,7 +132,7 @@ async def create_scene(
 
 def _scene_root(scene_id: str, uploads_dir: Path) -> Path:
     """Resolve the scene directory, rejecting ids that could escape uploads_dir."""
-    if not _SCENE_ID_PATTERN.fullmatch(scene_id):
+    if not SCENE_ID_PATTERN.fullmatch(scene_id):
         raise HTTPException(status_code=400, detail="Invalid scene id.")
     return uploads_dir / scene_id / "scene"
 
@@ -182,11 +182,14 @@ def get_scene(
             status_code=404, detail="Scene is not built for this scene id."
         )
     try:
-        return json.loads(descriptor.read_text(encoding="utf-8"))
+        scene = json.loads(descriptor.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(
             status_code=500, detail="Scene descriptor is unreadable."
         ) from exc
+    if scene.get("ready") is True:
+        set_active_scene(scene_id)
+    return scene
 
 
 @router.get("/api/scenes/{scene_id}/scene/{asset}")

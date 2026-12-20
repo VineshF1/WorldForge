@@ -10,6 +10,9 @@
   --signal: #e0522b;
   --overlay-bg: rgba(12, 13, 14, 0.88);
   --kbd-bg: rgb(255 255 255 / 3%);
+  --page-pad-y: clamp(16px, 2.2vw, 28px);
+  --app-gap: clamp(14px, 2.2vh, 22px);
+  --masthead-h: 34px;
 }
 
 @media (prefers-color-scheme: light) {
@@ -42,11 +45,11 @@ body {
 .app {
   display: flex;
   flex-direction: column;
-  gap: clamp(14px, 2.2vh, 22px);
+  gap: var(--app-gap);
   min-height: 100dvh;
   max-width: 1560px;
   margin: 0 auto;
-  padding: clamp(16px, 2.2vw, 28px) clamp(18px, 3vw, 40px);
+  padding: var(--page-pad-y) clamp(18px, 3vw, 40px);
 }
 
 .masthead {
@@ -54,6 +57,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  min-height: var(--masthead-h);
 }
 
 .wordmark {
@@ -109,10 +113,12 @@ body {
 
 .stage {
   position: sticky;
-  top: clamp(16px, 2.2vw, 28px);
+  top: var(--page-pad-y);
   align-self: start;
   display: flex;
-  height: calc(100dvh - 2 * clamp(16px, 2.2vw, 28px));
+  height: calc(
+    100dvh - 2 * var(--page-pad-y) - var(--masthead-h) - var(--app-gap)
+  );
   min-height: 0;
 }
 

@@ -47,6 +47,19 @@ def _cuda_active(torch) -> bool:
     return torch is not None and bool(torch.cuda.is_available())
 
 
+def _cuda_target(torch, device: str):
+    """Return the selected ``torch.device``, or ``None`` for a CPU run."""
+    if torch is None or not torch.cuda.is_available():
+        return None
+    normalized = device.strip().lower()
+    if normalized != "cuda" and not normalized.startswith("cuda:"):
+        return None
+    try:
+        return torch.device(normalized)
+    except (RuntimeError, ValueError):
+        return None
+
+
 def benchmark(
     scene_dir: Path,
     models: Sequence[str] = DEFAULT_MODELS,
@@ -63,7 +76,8 @@ def benchmark(
         loader = load_model
     torch = _torch()
     cuda = _cuda_active(torch)
-    use_cuda = cuda and device.strip().lower() != "cpu"
+    cuda_target = _cuda_target(torch, device)
+    use_cuda = cuda_target is not None
     runs = max(1, runs)
     warmup = max(0, warmup)
 
@@ -72,11 +86,11 @@ def benchmark(
 
     results: list[dict[str, object]] = []
     for model_id in models:
-        if use_cuda:
-            torch.cuda.empty_cache()
-            torch.cuda.reset_peak_memory_stats()
         model = None
         try:
+            if use_cuda:
+                torch.cuda.empty_cache()
+                torch.cuda.reset_peak_memory_stats(cuda_target)
             started = time.perf_counter()
             model = loader(model_id, device=device)
             load_ms = (time.perf_counter() - started) * 1000.0
@@ -88,11 +102,11 @@ def benchmark(
             raw = None
             for _ in range(runs):
                 if use_cuda:
-                    torch.cuda.synchronize()
+                    torch.cuda.synchronize(cuda_target)
                 started = time.perf_counter()
                 raw = depth_to_array(model(rgb))  # type: ignore[operator]
                 if use_cuda:
-                    torch.cuda.synchronize()
+                    torch.cuda.synchronize(cuda_target)
                 timings.append((time.perf_counter() - started) * 1000.0)
 
             preview = out_dir / f"{short_name(model_id)}.png"
@@ -105,9 +119,11 @@ def benchmark(
             peak_reserved_mb = None
             if use_cuda:
                 peak_allocated_mb = round(
-                    torch.cuda.max_memory_allocated() / 1024**2, 1
+                    torch.cuda.max_memory_allocated(cuda_target) / 1024**2, 1
                 )
-                peak_reserved_mb = round(torch.cuda.max_memory_reserved() / 1024**2, 1)
+                peak_reserved_mb = round(
+                    torch.cuda.max_memory_reserved(cuda_target) / 1024**2, 1
+                )
 
             results.append(
                 {
