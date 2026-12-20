@@ -6,9 +6,10 @@ can cull, mask occlusion holes, and refine layer by layer. Gaussian splats were
 rejected for now: the pipeline is CPU-only, no splatting library is pinned, and a
 glTF mesh loads in a standard viewer without custom rasterisation.
 
-Camera: pinhole at the origin looking down -Z, +Y up, horizontal FOV from the
-upload contract (65 degrees when EXIF is absent). Depth is relative, so it is
-mapped linearly to ``near_m..far_m``; absolute scale is arbitrary.
+Camera: pinhole at the origin looking down -Z, +Y up, horizontal FOV from EXIF
+when it has a usable focal length plus sensor width (or a 35 mm-equivalent
+focal length), otherwise 65 degrees. Depth is relative, so it is mapped
+linearly to ``near_m..far_m``; absolute scale is arbitrary.
 
 Artifacts under backend/uploads/<scene_id>/scene/ (gitignored, never committed):
   scene.gltf   glTF 2.0 mesh, one primitive and one photo material
@@ -22,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import time
 from pathlib import Path
 
@@ -36,6 +38,56 @@ DEFAULT_LAYERS = 6
 DEFAULT_FOV_DEGREES = 65.0
 NEAR_M = 1.0
 FAR_M = 6.0
+
+EXIF_FOCAL_LENGTH = 37386
+EXIF_FOCAL_PLANE_X_RESOLUTION = 41486
+EXIF_FOCAL_PLANE_RESOLUTION_UNIT = 41488
+EXIF_PIXEL_X_DIMENSION = 40962
+EXIF_FOCAL_LENGTH_35MM = 41989
+
+# EXIF resolution unit -> millimetres per unit (2 inch, 3 cm, 4 mm, 5 µm).
+_RESOLUTION_UNIT_MM = {2: 25.4, 3: 10.0, 4: 1.0, 5: 0.001}
+
+
+def _positive_float(value: object) -> float | None:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def horizontal_fov_from_exif(image: Image.Image) -> float | None:
+    """Horizontal field of view in degrees, or ``None`` when EXIF cannot give it.
+
+    Focal length alone does not determine the field of view without a sensor
+    size. Prefer focal length plus focal-plane resolution, which yields the
+    sensor width; otherwise fall back to the 35 mm-equivalent focal length and
+    a 36 mm frame width.
+    """
+    exif = image.getexif()
+    focal_mm = _positive_float(exif.get(EXIF_FOCAL_LENGTH))
+    if focal_mm is None:
+        return None
+
+    resolution = _positive_float(exif.get(EXIF_FOCAL_PLANE_X_RESOLUTION))
+    unit = exif.get(EXIF_FOCAL_PLANE_RESOLUTION_UNIT)
+    pixel_width = _positive_float(exif.get(EXIF_PIXEL_X_DIMENSION)) or float(
+        image.width
+    )
+    mm_per_unit = _RESOLUTION_UNIT_MM.get(unit)
+    if resolution is not None and mm_per_unit is not None:
+        sensor_width_mm = pixel_width / resolution * mm_per_unit
+        # Reject implausible values (a phone is ~5 mm, full frame is 36 mm).
+        if 0.5 <= sensor_width_mm <= 100.0:
+            return math.degrees(
+                2.0 * math.atan(sensor_width_mm / (2.0 * focal_mm))
+            )
+
+    focal_35mm = _positive_float(exif.get(EXIF_FOCAL_LENGTH_35MM))
+    if focal_35mm is not None:
+        return math.degrees(2.0 * math.atan(36.0 / (2.0 * focal_35mm)))
+    return None
 
 
 def _grid_shape(width: int, height: int, long_side: int) -> tuple[int, int]:
@@ -316,7 +368,7 @@ def build_scene(
     grid_long_side: int = DEFAULT_GRID_LONG_SIDE,
     texture_long_side: int = DEFAULT_TEXTURE_LONG_SIDE,
     layers: int = DEFAULT_LAYERS,
-    fov_degrees: float = DEFAULT_FOV_DEGREES,
+    fov_degrees: float | None = None,
     near_m: float = NEAR_M,
     far_m: float = FAR_M,
 ) -> dict[str, object]:
@@ -333,10 +385,15 @@ def build_scene(
         grid_w, grid_h = _grid_shape(width, height, grid_long_side)
         depth_grid = _resize_depth(depth, grid_w, grid_h)
         texture = _resize_rgb(rgb, texture_long_side)
+        resolved_fov = (
+            fov_degrees
+            if fov_degrees is not None
+            else horizontal_fov_from_exif(image) or DEFAULT_FOV_DEGREES
+        )
 
     mesh = build_mesh(
         depth_grid,
-        fov_degrees=fov_degrees,
+        fov_degrees=resolved_fov,
         near_m=near_m,
         far_m=far_m,
         layers=layers,
@@ -372,7 +429,7 @@ def build_scene(
             "sha256": before,
         },
         "camera": {
-            "fov_degrees": float(fov_degrees),
+            "fov_degrees": float(resolved_fov),
             "vertical_fov_degrees": mesh["vertical_fov_degrees"],
             "aspect": round(width / height, 6),
             "focal_px": mesh["focal_px"],
@@ -419,7 +476,12 @@ def main(argv: list[str] | None = None) -> int:
         "--texture-long-side", type=int, default=DEFAULT_TEXTURE_LONG_SIDE
     )
     parser.add_argument("--layers", type=int, default=DEFAULT_LAYERS)
-    parser.add_argument("--fov-degrees", type=float, default=DEFAULT_FOV_DEGREES)
+    parser.add_argument(
+        "--fov-degrees",
+        type=float,
+        default=None,
+        help="Horizontal FOV in degrees; default reads EXIF, else 65.",
+    )
     args = parser.parse_args(argv)
 
     result = build_scene(

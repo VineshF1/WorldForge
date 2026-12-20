@@ -103,13 +103,15 @@ function VideoStage({
           </Suspense>
         )}
 
-        {waiting && !showScene && (
+        {waiting && (
           <div className="stage-controls">
-            <p className="stage-placeholder">
-              {connectionStatus === 'connecting'
-                ? 'Connecting to backend...'
-                : 'Waiting for stream'}
-            </p>
+            {(connectionStatus === 'connecting' || !showScene) && (
+              <p className="stage-placeholder">
+                {connectionStatus === 'connecting'
+                  ? 'Connecting to backend...'
+                  : 'Waiting for stream'}
+              </p>
+            )}
 
             <button
               type="button"

@@ -1,13 +1,17 @@
 import asyncio
 import json
 import time
+from pathlib import Path
 from typing import Literal
 
-from aiortc import RTCPeerConnection, RTCSessionDescription
+from aiortc import RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
 from aiortc import sdp as aio_sdp
 from pydantic import BaseModel
 
 from .actions import ActionQueue
+from .active_scene import get_active_scene_id
+from .config import get_settings
+from .render import build_scene_track
 from .tracks import DummyVideoTrack
 
 _peer_connections: set[RTCPeerConnection] = set()
@@ -33,6 +37,20 @@ def offers_video(value: str) -> bool:
     """
     description = aio_sdp.SessionDescription.parse(value)
     return any(section.kind == "video" for section in description.media)
+
+
+def video_track_for(
+    sdp: str,
+    queue: ActionQueue,
+    uploads_dir: Path | None = None,
+) -> VideoStreamTrack | None:
+    """Return the active scene renderer, or the Week 1 dummy as a fallback."""
+    if not offers_video(sdp):
+        return None
+    if uploads_dir is None:
+        uploads_dir = get_settings().uploads_dir
+    track = build_scene_track(get_active_scene_id(), uploads_dir, queue)
+    return track if track is not None else DummyVideoTrack()
 
 
 def _server_t() -> int:
@@ -84,8 +102,8 @@ async def handle_offer(request: OfferRequest) -> dict[str, str]:
     validate_offer_sdp(request.sdp)
 
     pc = RTCPeerConnection()
-    track = DummyVideoTrack() if offers_video(request.sdp) else None
     queue = ActionQueue()
+    track = video_track_for(request.sdp, queue)
     _peer_connections.add(pc)
 
     @pc.on("connectionstatechange")

@@ -2,6 +2,7 @@ import hashlib
 import itertools
 import json
 import logging
+import math
 from io import BytesIO
 from pathlib import Path
 
@@ -15,7 +16,12 @@ from backend.app.config import get_settings
 from backend.app.main import app
 from backend.app.scenes import _scene_root
 from reconstruction import scene as scene_mod
-from reconstruction.scene import build_mesh, build_scene, load_depth
+from reconstruction.scene import (
+    build_mesh,
+    build_scene,
+    horizontal_fov_from_exif,
+    load_depth,
+)
 
 SCENE_ID = "a" * 32
 
@@ -272,6 +278,133 @@ def test_scene_routes_reject_unknown_ids_and_assets(client, uploads_dir):
     with pytest.raises(HTTPException) as error:
         _scene_root("..", uploads_dir)
     assert error.value.status_code == 400
+
+
+def _make_exif_scene(root: Path, tags: dict[int, object], size=(96, 72)) -> Path:
+    scene_dir = root / SCENE_ID
+    scene_dir.mkdir(parents=True)
+    image = Image.new("RGB", size, (100, 120, 140))
+    metadata = Image.Exif()
+    for tag, value in tags.items():
+        metadata[tag] = value
+    image.save(scene_dir / "source.jpg", format="JPEG", exif=metadata)
+    width, height = image.size
+    rows, columns = np.mgrid[0:height, 0:width]
+    depth = (
+        (columns / max(width - 1, 1)) * 0.6 + (rows / max(height - 1, 1)) * 0.4
+    ).astype(np.float32)
+    np.save(scene_dir / "depth.npy", depth)
+    return scene_dir
+
+
+def test_horizontal_fov_from_exif_rejects_focal_length_alone():
+    image = Image.new("RGB", (96, 72))
+    metadata = Image.Exif()
+    metadata[37386] = 50.0
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG", exif=metadata)
+
+    with Image.open(BytesIO(buffer.getvalue())) as loaded:
+        assert horizontal_fov_from_exif(loaded) is None
+    assert horizontal_fov_from_exif(image) is None
+
+
+def test_build_scene_derives_fov_from_35mm_equivalent(tmp_path):
+    scene_dir = _make_exif_scene(tmp_path, {37386: 4.25, 41989: 26})
+
+    descriptor = build_scene(
+        scene_dir, grid_long_side=16, texture_long_side=32, layers=3
+    )
+
+    expected = math.degrees(2.0 * math.atan(36.0 / (2.0 * 26.0)))
+    grid_w, grid_h = descriptor["camera"]["grid"]
+    assert descriptor["camera"]["fov_degrees"] == pytest.approx(expected)
+    assert descriptor["camera"]["focal_px"] == pytest.approx(
+        0.5 * grid_w / math.tan(math.radians(expected) / 2.0)
+    )
+    assert descriptor["camera"]["vertical_fov_degrees"] == pytest.approx(
+        math.degrees(
+            2.0
+            * math.atan(
+                math.tan(math.radians(expected) / 2.0) * grid_h / grid_w
+            )
+        )
+    )
+
+
+def test_build_scene_prefers_sensor_width_over_35mm_equivalent(tmp_path):
+    scene_dir = _make_exif_scene(
+        tmp_path,
+        {
+            37386: 4.25,
+            41486: 18327.27,
+            41488: 2,
+            40962: 4032,
+            41989: 26,
+        },
+    )
+
+    descriptor = build_scene(
+        scene_dir, grid_long_side=16, texture_long_side=32, layers=3
+    )
+
+    sensor_width_mm = 4032 / 18327.27 * 25.4
+    expected = math.degrees(
+        2.0 * math.atan(sensor_width_mm / (2.0 * 4.25))
+    )
+    assert descriptor["camera"]["fov_degrees"] == pytest.approx(expected)
+
+
+def test_build_scene_keeps_65_degrees_without_usable_exif(tmp_path):
+    descriptor = _build(_make_scene(tmp_path))
+
+    assert descriptor["camera"]["fov_degrees"] == pytest.approx(65.0)
+
+
+def test_explicit_fov_overrides_exif(tmp_path):
+    scene_dir = _make_exif_scene(tmp_path, {37386: 4.25, 41989: 26})
+
+    descriptor = build_scene(
+        scene_dir,
+        grid_long_side=16,
+        texture_long_side=32,
+        layers=3,
+        fov_degrees=70.0,
+    )
+
+    assert descriptor["camera"]["fov_degrees"] == pytest.approx(70.0)
+    assert descriptor["camera"]["focal_px"] == pytest.approx(
+        0.5 * 16 / math.tan(math.radians(70.0) / 2.0)
+    )
+
+
+def test_upload_then_build_carries_exif_fov_into_descriptor(client, uploads_dir):
+    image = Image.new("RGB", (1024, 768), (100, 120, 140))
+    metadata = Image.Exif()
+    metadata[37386] = 4.25
+    metadata[41989] = 26
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG", exif=metadata)
+
+    response = client.post(
+        "/api/scenes",
+        files={"photo": ("room.jpg", buffer.getvalue(), "image/jpeg")},
+    )
+    assert response.status_code == 200
+    assert response.json()["warnings"] == []
+
+    scene_dir = uploads_dir / response.json()["scene_id"]
+    rows, columns = np.mgrid[0:72, 0:96]
+    depth = (
+        (columns / 95) * 0.6 + (rows / 71) * 0.4
+    ).astype(np.float32)
+    np.save(scene_dir / "depth.npy", depth)
+    descriptor = build_scene(
+        scene_dir, grid_long_side=16, texture_long_side=32, layers=3
+    )
+
+    expected = math.degrees(2.0 * math.atan(36.0 / (2.0 * 26.0)))
+    assert descriptor["camera"]["fov_degrees"] == pytest.approx(expected)
 
 
 def test_scene_route_does_not_log_ids_or_paths(client, uploads_dir, caplog):

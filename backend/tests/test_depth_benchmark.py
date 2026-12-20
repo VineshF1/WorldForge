@@ -131,6 +131,105 @@ def test_benchmark_without_source_raises(tmp_path):
         benchmark(tmp_path / "missing", loader=lambda model_id, device="cpu": None)
 
 
+class FakeCuda:
+    def __init__(self) -> None:
+        self.calls: list[tuple[object, ...]] = []
+
+    def is_available(self) -> bool:
+        return True
+
+    def empty_cache(self) -> None:
+        self.calls.append(("empty_cache",))
+
+    def reset_peak_memory_stats(self, device=None) -> None:
+        self.calls.append(("reset_peak_memory_stats", device))
+
+    def synchronize(self, device=None) -> None:
+        self.calls.append(("synchronize", device))
+
+    def max_memory_allocated(self, device=None) -> int:
+        self.calls.append(("max_memory_allocated", device))
+        return 1024**2
+
+    def max_memory_reserved(self, device=None) -> int:
+        self.calls.append(("max_memory_reserved", device))
+        return 2 * 1024**2
+
+
+class FakeTorch:
+    __version__ = "fake"
+
+    def __init__(self) -> None:
+        self.cuda = FakeCuda()
+
+    def device(self, spec: str) -> tuple[str, str]:
+        return ("cuda-device", spec)
+
+
+def test_benchmark_cuda_memory_calls_target_selected_device(tmp_path, monkeypatch):
+    scene_dir = tmp_path / "scene_cuda"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    fake = FakeTorch()
+    monkeypatch.setattr(bench_mod, "_torch", lambda: fake)
+    seen: dict[str, str] = {}
+
+    def loader(model_id: str, device: str = "cpu") -> FakeBenchModel:
+        seen["device"] = device
+        return FakeBenchModel(scale=10.0)
+
+    result = benchmark(
+        scene_dir,
+        models=["org/One-hf"],
+        device="cuda:1",
+        runs=1,
+        warmup=0,
+        loader=loader,
+    )
+
+    target = ("cuda-device", "cuda:1")
+    assert seen["device"] == "cuda:1"
+    assert result["cuda_available"] is True
+    entry = result["models"][0]
+    assert entry["device"] == "cuda:1"
+    assert entry["peak_allocated_mb"] == 1.0
+    assert entry["peak_reserved_mb"] == 2.0
+    assert ("reset_peak_memory_stats", target) in fake.cuda.calls
+    assert fake.cuda.calls.count(("synchronize", target)) == 2
+    assert ("max_memory_allocated", target) in fake.cuda.calls
+    assert ("max_memory_reserved", target) in fake.cuda.calls
+    for call in fake.cuda.calls:
+        if call[0] == "empty_cache":
+            continue
+        assert call[1] == target
+
+
+def test_benchmark_cpu_device_skips_cuda_calls(tmp_path, monkeypatch):
+    scene_dir = tmp_path / "scene_cpu_fake"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    fake = FakeTorch()
+    monkeypatch.setattr(bench_mod, "_torch", lambda: fake)
+    seen: dict[str, str] = {}
+
+    def loader(model_id: str, device: str = "cpu") -> FakeBenchModel:
+        seen["device"] = device
+        return FakeBenchModel(scale=10.0)
+
+    result = benchmark(
+        scene_dir,
+        models=["org/One-hf"],
+        device="cpu",
+        runs=1,
+        warmup=0,
+        loader=loader,
+    )
+
+    assert seen["device"] == "cpu"
+    assert fake.cuda.calls == []
+    assert result["models"][0]["peak_allocated_mb"] is None
+
+
 def test_cli_prints_json_and_passes_models(tmp_path, monkeypatch, capsys):
     scene_dir = tmp_path / "scene_cli_bench"
     scene_dir.mkdir()

@@ -16,14 +16,18 @@ def _image_bytes(
     size: tuple[int, int] = (1024, 768),
     *,
     focal_length: float | None = None,
+    extra_exif: dict[int, object] | None = None,
 ) -> bytes:
     image = Image.new("RGB", size, (120, 120, 120))
     buffer = BytesIO()
-    if focal_length is None:
+    if focal_length is None and not extra_exif:
         image.save(buffer, format=fmt)
     else:
         metadata = Image.Exif()
-        metadata[37386] = focal_length
+        if focal_length is not None:
+            metadata[37386] = focal_length
+        for tag, value in (extra_exif or {}).items():
+            metadata[tag] = value
         image.save(buffer, format=fmt, exif=metadata)
     return buffer.getvalue()
 
@@ -58,12 +62,33 @@ def test_upload_stores_photo_and_returns_metadata(client, uploads_dir):
     stored = uploads_dir / body["scene_id"] / "source.png"
     assert stored.read_bytes() == payload
     assert body["warnings"] == [
-        "No EXIF focal length; assuming ~65\u00b0 horizontal field of view."
+        (
+            "FOV assumed: no usable EXIF focal length and sensor width; "
+            "using ~65\u00b0 horizontal field of view."
+        )
     ]
 
 
-def test_jpeg_with_exif_focal_length_has_no_warning(client, uploads_dir):
+def test_jpeg_with_only_a_focal_length_warns_that_fov_is_assumed(client):
     payload = _image_bytes("JPEG", focal_length=50.0)
+
+    response = client.post(
+        "/api/scenes", files={"photo": ("room.jpg", payload, "image/jpeg")}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["warnings"] == [
+        (
+            "FOV assumed: no usable EXIF focal length and sensor width; "
+            "using ~65\u00b0 horizontal field of view."
+        )
+    ]
+
+
+def test_jpeg_with_35mm_equivalent_has_no_warning(client, uploads_dir):
+    payload = _image_bytes(
+        "JPEG", focal_length=4.25, extra_exif={41989: 26}
+    )
 
     response = client.post(
         "/api/scenes", files={"photo": ("room.jpg", payload, "image/jpeg")}
@@ -73,6 +98,21 @@ def test_jpeg_with_exif_focal_length_has_no_warning(client, uploads_dir):
     body = response.json()
     assert body["warnings"] == []
     assert (uploads_dir / body["scene_id"] / "source.jpg").read_bytes() == payload
+
+
+def test_jpeg_with_focal_plane_resolution_has_no_warning(client):
+    payload = _image_bytes(
+        "JPEG",
+        focal_length=4.25,
+        extra_exif={41486: 18327.27, 41488: 2, 40962: 4032},
+    )
+
+    response = client.post(
+        "/api/scenes", files={"photo": ("room.jpg", payload, "image/jpeg")}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["warnings"] == []
 
 
 def test_each_upload_gets_its_own_scene_directory(client):
