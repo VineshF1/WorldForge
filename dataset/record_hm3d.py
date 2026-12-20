@@ -6,6 +6,14 @@ Output layout (gitignored)::
     <out>/ep_1001/actions.json
     <out>/ep_1001/depth/000000.npy ...        # only with --save-depth
 
+Depth export (``--save-depth``) writes one ``float32`` ``.npy`` array per
+recorded frame at ``<out>/<episode_id>/depth/<step:06d>.npy``, matching the
+6-digit frame index. Each array has shape ``(height, width)`` at the
+configured 128x128 frame size and stores the Habitat-Sim depth observation in
+metres. A missing, non-finite, or all-non-positive depth observation raises
+``ValueError``; no zero map is written. Depth is never written under
+``dataset/processed/latents/``.
+
 ``actions[0]`` is always ``RESET`` and frame 0 comes from ``env.reset()`` at a
 deterministic seed/start pose. Every later frame is produced by the recorded
 action with the same index. ``NONE`` repeats the current observation without
@@ -39,6 +47,7 @@ CONFIG_PATH = Path(__file__).resolve().parent / "configs" / "habitat_hm3d.yaml"
 DEFAULT_OUT = Path("dataset/raw/hm3d")
 DEFAULT_HM3D_ROOT = Path("/root/hm3d")
 MIN_EPISODE_INDEX = 1001
+DEPTH_SUBDIR = "depth"
 POSITION_TOLERANCE_M = 1e-4
 
 
@@ -63,6 +72,12 @@ def validate_episode_id(episode_id: str) -> int:
             f"got {episode_id}"
         )
     return index
+
+
+def depth_dir_for(out: Path, episode_id: str) -> Path:
+    """Return the contract depth directory ``<out>/<episode_id>/depth``."""
+    validate_episode_id(episode_id)
+    return Path(out) / episode_id / DEPTH_SUBDIR
 
 
 def build_control_specs(config: dict) -> dict[str, tuple[str, float]]:
@@ -323,6 +338,7 @@ def save_frame(frame: np.ndarray, path: Path, width: int, height: int) -> None:
 
 
 def save_depth(depth: np.ndarray, path: Path) -> None:
+    """Save one finite, positive float32 depth map in metres as ``.npy``."""
     if not np.issubdtype(depth.dtype, np.floating):
         raise ValueError(f"{path.name}: expected float depth, got {depth.dtype}")
     if not np.isfinite(depth).all() or float(depth.max()) <= 0.0:
@@ -484,7 +500,7 @@ def record_episode(
 
     episode_dir = Path(out) / episode_id
     frames_dir = episode_dir / "frames"
-    depth_dir = episode_dir / "depth"
+    depth_dir = depth_dir_for(out, episode_id)
 
     engine = None
     try:
@@ -728,7 +744,8 @@ def build_parser(config: dict) -> argparse.ArgumentParser:
     parser.add_argument(
         "--save-depth",
         action="store_true",
-        help="Also save float32 depth maps under <episode>/depth/.",
+        help="Also save one float32 depth map in metres per frame under "
+        "<episode>/depth/<step>.npy.",
     )
     parser.add_argument(
         "--gpu-device-id",

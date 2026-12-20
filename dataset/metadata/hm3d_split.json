@@ -1,0 +1,103 @@
+{
+  "version": "1.0",
+  "source": {
+    "env_id": "habitat/hm3d-minival"
+  },
+  "generated_date": "2026-12-19",
+  "licence": "HM3D is provided for academic, non-commercial use only; frames and depth maps are not redistributed in this repository.",
+  "attribution": "Habitat-Sim and Habitat-Lab (Meta AI) and HM3D (Matterport).",
+  "splits": {
+    "train": {
+      "scenes": {
+        "00800-TEEsavR23oF": [
+          "ep_1001",
+          "ep_1002",
+          "ep_1003"
+        ],
+        "00801-HaxA7YrQdEC": [
+          "ep_1004",
+          "ep_1005",
+          "ep_1006"
+        ],
+        "00802-wcojb4TFT35": [
+          "ep_1007",
+          "ep_1008",
+          "ep_1009"
+        ],
+        "00803-k1cupFYWXJ6": [
+          "ep_1010",
+          "ep_1011",
+          "ep_1012"
+        ],
+        "00804-BHXhpBwSMLh": [
+          "ep_1013",
+          "ep_1014",
+          "ep_1015"
+        ],
+        "00805-SUHsP6z2gcJ": [
+          "ep_1016",
+          "ep_1017",
+          "ep_1018"
+        ],
+        "00806-tQ5s4ShP627": [
+          "ep_1019",
+          "ep_1020",
+          "ep_1021"
+        ]
+      },
+      "episode_ids": [
+        "ep_1001",
+        "ep_1002",
+        "ep_1003",
+        "ep_1004",
+        "ep_1005",
+        "ep_1006",
+        "ep_1007",
+        "ep_1008",
+        "ep_1009",
+        "ep_1010",
+        "ep_1011",
+        "ep_1012",
+        "ep_1013",
+        "ep_1014",
+        "ep_1015",
+        "ep_1016",
+        "ep_1017",
+        "ep_1018",
+        "ep_1019",
+        "ep_1020",
+        "ep_1021"
+      ]
+    },
+    "val": {
+      "scenes": {
+        "00807-rsggHU7g7dh": [
+          "ep_1022",
+          "ep_1023",
+          "ep_1024"
+        ],
+        "00808-y9hTuugGdiq": [
+          "ep_1025",
+          "ep_1026",
+          "ep_1027"
+        ],
+        "00809-Qpor2mEya8F": [
+          "ep_1028",
+          "ep_1029",
+          "ep_1030"
+        ]
+      },
+      "episode_ids": [
+        "ep_1022",
+        "ep_1023",
+        "ep_1024",
+        "ep_1025",
+        "ep_1026",
+        "ep_1027",
+        "ep_1028",
+        "ep_1029",
+        "ep_1030"
+      ]
+    }
+  }
+}
