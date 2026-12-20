@@ -35,8 +35,9 @@ action_parameters:
   backward_step_m: -0.25
   turn_angle_deg: 30
 # Actions the HM3D nav recorder emits. RESET labels frame 0 only, so it is not
-# a sampled action. PICK_OBJECT is not recorded in plain HM3D nav scenes;
-# AI2-THOR remains the pick source. No custom action is masked.
+# a sampled action. PICK_OBJECT is a custom action for a Habitat 2.0 Rearrange
+# scene (not plain HM3D nav); AI2-THOR remains the pick source until then.
+# masked_actions is empty: custom actions are never masked or fabricated.
 supported_actions:
   - NONE
   - MOVE_FORWARD
