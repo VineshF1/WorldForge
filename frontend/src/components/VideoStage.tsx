@@ -1,9 +1,11 @@
 
-import { useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import { useCanvasRenderer } from '../hooks/useCanvasRenderer'
 import { useVideoFps } from '../hooks/useVideoFps'
 import type { ConnectionStatus } from '../hooks/useWebRTC'
 import StatsOverlay from './StatsOverlay'
+
+const SceneViewer = lazy(() => import('./SceneViewer'))
 
 interface VideoStageProps {
   stream: MediaStream | null
@@ -14,6 +16,7 @@ interface VideoStageProps {
   connect: () => Promise<void>
   disconnect: () => void
   onReset: () => void
+  sceneId?: string | null
 }
 
 function VideoStage({
@@ -25,11 +28,13 @@ function VideoStage({
   connect,
   disconnect,
   onReset,
+  sceneId,
 }: VideoStageProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   const active = connectionStatus === 'connected' && stream !== null
+  const showScene = !active && Boolean(sceneId)
 
   const { frameCount } = useCanvasRenderer({
     videoRef,
@@ -83,9 +88,22 @@ function VideoStage({
           ref={canvasRef}
           className="stage-canvas"
           aria-label="Live world simulation"
+          style={{ visibility: active ? 'visible' : 'hidden' }}
         />
 
-        {waiting && (
+        {showScene && sceneId && (
+          <Suspense
+            fallback={
+              <p className="stage-placeholder" role="status">
+                Loading reconstructed scene...
+              </p>
+            }
+          >
+            <SceneViewer sceneId={sceneId} />
+          </Suspense>
+        )}
+
+        {waiting && !showScene && (
           <div className="stage-controls">
             <p className="stage-placeholder">
               {connectionStatus === 'connecting'
@@ -113,7 +131,7 @@ function VideoStage({
           type="button"
           className="stage-reset"
           onClick={handleReset}
-          disabled={connectionStatus === 'disconnected'}
+          disabled={connectionStatus === 'disconnected' && !sceneId}
         >
           Reset
         </button>
