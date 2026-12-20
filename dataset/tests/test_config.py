@@ -7,6 +7,9 @@ import yaml
 from dataset.manifest import ACTION_SPACE
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "configs"
+CARD_PATH = (
+    Path(__file__).resolve().parents[2] / "docs" / "dataset" / "DATASET_CARD.md"
+)
 
 
 def load_config(name: str) -> dict:
@@ -119,3 +122,19 @@ def test_hm3d_custom_actions_are_never_masked_or_fabricated() -> None:
         "backward_step_m": -0.25,
         "turn_angle_deg": 30,
     }
+
+
+def test_hm3d_dataset_card_declares_supported_actions() -> None:
+    config = load_config("habitat_hm3d.yaml")
+    card = CARD_PATH.read_text(encoding="utf-8")
+    assert "## Week 2 HM3D dataset" in card
+    week2 = card.split("## Week 2 HM3D dataset", 1)[1]
+    assert "`habitat/hm3d-minival`" in week2
+    for action in config["supported_actions"]:
+        assert f"`{action}`" in week2
+    assert "`PICK_OBJECT`" in week2
+    assert "AI2-THOR is the pick source" in week2
+    assert "masked `MOVE_BACKWARD`" not in week2
+    assert "masks `MOVE_BACKWARD`" not in week2
+    assert "masks `PICK_OBJECT`" not in week2
+    assert "| masked |" not in week2

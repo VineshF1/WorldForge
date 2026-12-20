@@ -10,6 +10,10 @@ Two action-labelled egocentric episodes recorded in AI2-THOR, intended as the
 Week 1 smoke and regression set for the VAE latent pipeline and the
 context-window world model.
 
+Week 2 adds a separate HM3D minival set in the unchanged contract layout; see
+[Week 2 HM3D dataset](#week-2-hm3d-dataset). The Week 1 facts in this card
+remain unchanged.
+
 ## Source and license
 
 | Item | Value |
@@ -78,18 +82,23 @@ episode.
 ## Declared action support
 
 AI2-THOR (this release) records all five motion/interaction actions. HM3D
-(Week 2) records `MOVE_FORWARD`, `TURN_LEFT`, `TURN_RIGHT`, and `NONE`, and
-masks `MOVE_BACKWARD` and `PICK_OBJECT`. Each dataset must declare its mask;
-the enum and the indices below never change.
+(Week 2) nav episodes record `NONE`, `MOVE_FORWARD`, custom `MOVE_BACKWARD`
+(a forward step with a negative distance that must return a real frame),
+`TURN_LEFT`, and `TURN_RIGHT`. `PICK_OBJECT` is a custom action for a
+Habitat 2.0 Rearrange scene with object instances; plain HM3D nav scenes have
+nothing to pick, so AI2-THOR remains the pick source until that scene set
+exists. Neither custom action is masked or fabricated. Each dataset declares
+`supported_actions` in its config and in this card; the enum and the indices
+below never change.
 
 | Index | Action | AI2-THOR (v0.1) | HM3D (Week 2) |
 |---:|---|---|---|
 | 0 | `NONE` | recorded | recorded |
 | 1 | `MOVE_FORWARD` | recorded | recorded |
-| 2 | `MOVE_BACKWARD` | recorded | masked |
+| 2 | `MOVE_BACKWARD` | recorded | recorded (custom negative-distance step) |
 | 3 | `TURN_LEFT` | recorded | recorded |
 | 4 | `TURN_RIGHT` | recorded | recorded |
-| 5 | `PICK_OBJECT` | recorded | masked |
+| 5 | `PICK_OBJECT` | recorded | not recorded in nav; AI2-THOR is pick source (custom action for Habitat 2.0 Rearrange) |
 | 6 | `STOP` | not recorded | not recorded |
 | 7 | `RESET` | frame 0 only | frame 0 only |
 
@@ -189,3 +198,118 @@ python -m dataset.record_episodes --scene FloorPlan_Train1_1 \
 
 Re-running `record_episodes` replaces `dataset/raw/ep_XXXX/`, so a shorter
 rerun cannot leave stale frames behind.
+
+## Week 2 HM3D dataset
+
+Week 2 adds HM3D recordings under the unchanged Week 1 contract layout, action
+enum, 10 fps, 128x128 frame size, manifest schema, and latent schema. The
+Week 1 facts above describe the committed `dataset/manifest.json` dataset; the
+HM3D files below are local and gitignored.
+
+### Source, engine, and licence
+
+| Item | Value |
+|---|---|
+| Engine | Habitat-Sim `0.3.3` + Habitat-Lab `0.3.320260507`, Python 3.9 conda environment |
+| Scenes | HM3D minival, 10 scenes; the official HM3D `val` split was not downloaded or recorded |
+| Environment id | `habitat/hm3d-minival` |
+| Local split | Scene-level train/val inside the 10 recorded minival scenes: 7 train scenes / 21 episodes (`ep_1001`–`ep_1021`), 3 val scenes / 9 episodes (`ep_1022`–`ep_1030`) |
+| Metadata | `dataset/metadata/hm3d_split.json` |
+| Licence | HM3D is academic, non-commercial; frames and depth maps stay gitignored and are not redistributed |
+| Attribution | Habitat-Sim and Habitat-Lab (Meta AI) and HM3D (Matterport) |
+
+Recorded data: 30 episodes (`ep_1001`–`ep_1030`) across the 10 minival scenes,
+60 frames each, 1800 frames total (180 seconds at 10 fps). Each episode has a
+local manifest entry and validated RGB frames (`dataset.validate` reports
+`OK: 30 episode(s), 1800 frame(s)` for the local HM3D manifest).
+
+### Recording layout and manifest
+
+```text
+dataset/raw/hm3d/
+  manifest.json                      # local HM3D manifest (gitignored)
+  ep_1001/
+    frames/000000.png ... 000059.png
+    actions.json
+    depth/000000.npy ... 000059.npy   # only with --save-depth
+```
+
+- Episode ids start at `ep_1001` so latent filenames never collide with the
+  committed Week 1 `ep_0001`/`ep_0002`; the local path is
+  `dataset/raw/hm3d/ep_1XXX/`.
+- Frames are 128x128 RGB PNGs at 10 fps. `actions[0]` is always `RESET`;
+  `len(frames) == len(actions)` (60 per episode).
+- The local manifest is `dataset/raw/hm3d/manifest.json` with
+  `source.env_id = habitat/hm3d-minival`. The committed Week 1
+  `dataset/manifest.json` remains the AI2-THOR manifest and was not
+  overwritten.
+- Depth is saved only under `dataset/raw/hm3d/<episode>/depth/<step:06d>.npy`
+  when `--save-depth` is used; it is never written under
+  `dataset/processed/latents/`. The current local depth export has 600
+  `float32` `(128, 128)` maps in metres for `ep_1001` and `ep_1022`–`ep_1030`
+  (10 episodes).
+- HM3D frames, depth, and the local manifest stay under gitignored
+  `dataset/raw/*`; the committed Week 1 manifest and Week 1 frames are
+  untouched.
+
+### Supported actions
+
+`dataset/configs/habitat_hm3d.yaml` declares `supported_actions` for HM3D nav
+episodes as `NONE`, `MOVE_FORWARD`, `MOVE_BACKWARD`, `TURN_LEFT`, and
+`TURN_RIGHT`, with `masked_actions: []`. `RESET` labels frame 0 only and
+`STOP` is a client control; neither is a sampled action.
+
+| Canonical | HM3D nav mapping | Parameters |
+|---|---|---|
+| `NONE` | `no_step` (repeat current observation) | — |
+| `MOVE_FORWARD` | `move_forward` | `forward_step_m: 0.25` |
+| `MOVE_BACKWARD` | `move_backward` (`move_forward` control with a negative distance) | `backward_step_m: -0.25` |
+| `TURN_LEFT` | `turn_left` | `turn_angle_deg: 30` |
+| `TURN_RIGHT` | `turn_right` | `turn_angle_deg: 30` |
+| `PICK_OBJECT` | not recorded in plain HM3D nav; AI2-THOR is the pick source | — |
+| `STOP` | end episode | no engine action |
+| `RESET` | `env.reset()` | — |
+
+`MOVE_BACKWARD` is a custom action: it steps forward by a negative distance
+and must move the agent and return a real frame; a no-op is a recording
+failure and is never written as a fake step. `PICK_OBJECT` is a custom action
+for a Habitat 2.0 Rearrange scene with object instances; AI2-THOR keeps the
+pick labels until that scene set exists. Neither custom action is masked or
+fabricated.
+
+Recorded action counts across the 30 local HM3D episodes (1800 labels,
+including 30 `RESET` labels): `NONE` 337, `MOVE_FORWARD` 376, `MOVE_BACKWARD`
+331, `TURN_LEFT` 359, `TURN_RIGHT` 367, `PICK_OBJECT` 0, `STOP` 0, `RESET`
+30.
+
+### Platform, GPU, and fallback
+
+- `habitat-sim` has no Windows wheel; recordings ran in WSL2 Ubuntu 22.04
+  with a Python 3.9 conda environment (`habitat-sim 0.3.3`,
+  `habitat-lab 0.3.320260507`, `numpy 1.26.4`, `pillow 11.3.0`,
+  `pyyaml 6.0.2`).
+- On the RTX 4060 Laptop GPU (8 GB), NVIDIA EGL failed in WSL; Mesa D3D12
+  rendered successfully with `--wsl-d3d12` (`GALLIUM_DRIVER=d3d12`,
+  `MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA`, `LIBGL_ALWAYS_SOFTWARE=false`,
+  `gpu_device_id=-1`). The recorded HM3D set used this D3D12 path.
+- The recorder defaults to `--gpu-device-id 0`; `--gpu-device-id -1` forces
+  CPU/llvmpipe when `--wsl-d3d12` is not used. CPU recording was not used for
+  the recorded set.
+- AI2-THOR 5.0.0 remains the declared fallback and the `PICK_OBJECT` label
+  source until a Habitat 2.0 Rearrange scene set exists.
+
+### Known limitations (HM3D Week 2)
+
+- Plain HM3D nav scenes have no pickable object instances and no object
+  physics; `PICK_OBJECT` is therefore not recorded in the HM3D nav episodes
+  (`0` labels), and AI2-THOR remains the pick source.
+- No physics, object-state persistence, or robot-simulator validity is claimed
+  for the HM3D data or for the photo-to-world reconstruction branch.
+- The official HM3D `val` split was not downloaded; the `val` split in
+  `dataset/metadata/hm3d_split.json` is a held-out scene subset of the 10
+  recorded minival scenes.
+- The local minival copy lacks semantic descriptor files (`.scn` /
+  `info_semantic.json`), which produces warnings; RGB and depth render
+  normally.
+- HM3D frames, depth maps, and the local manifest stay gitignored and are not
+  redistributed.
