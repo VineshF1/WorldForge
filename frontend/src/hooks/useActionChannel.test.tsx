@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useActionChannel } from './useActionChannel'
+import { useKeyboardActions } from './useKeyboardActions'
 
 class MockDataChannel extends EventTarget {
   readyState: RTCDataChannelState = 'open'
@@ -60,7 +61,6 @@ describe('useActionChannel', () => {
     expect(JSON.parse(channel.send.mock.calls[0][0]).action).toBe('TURN_LEFT')
   })
 
-
   it('sends the first action after the channel reconnects', () => {
     vi.spyOn(performance, 'now').mockReturnValue(300)
 
@@ -101,43 +101,43 @@ describe('useActionChannel', () => {
     })
   })
 
-it('updates acknowledgement latency and average latency', () => {
-  const now = vi.spyOn(performance, 'now')
-  now.mockReturnValue(100)
+  it('updates acknowledgement latency and average latency', () => {
+    const now = vi.spyOn(performance, 'now')
+    now.mockReturnValue(100)
 
-  const channel = new MockDataChannel()
+    const channel = new MockDataChannel()
 
-  const { result } = renderHook(() =>
-    useActionChannel(
-      channel as unknown as RTCDataChannel,
-      1,
-      'MOVE_FORWARD',
-    ),
-  )
-
-  now.mockReturnValue(145)
-
-  act(() => {
-    channel.dispatchEvent(
-      new MessageEvent('message', {
-        data: JSON.stringify({
-          type: 'ack',
-          seq: 1,
-          server_t: 1730000000010,
-          accepted: true,
-        }),
-      }),
+    const { result } = renderHook(() =>
+      useActionChannel(
+        channel as unknown as RTCDataChannel,
+        1,
+        'MOVE_FORWARD',
+      ),
     )
-  })
 
-  expect(result.current.lastAck).toEqual({
-    seq: 1,
-    accepted: true,
-    latency: 45,
-  })
+    now.mockReturnValue(145)
 
-  expect(result.current.avgLatency).toBe(45)
-})
+    act(() => {
+      channel.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'ack',
+            seq: 1,
+            server_t: 1730000000010,
+            accepted: true,
+          }),
+        }),
+      )
+    })
+
+    expect(result.current.lastAck).toEqual({
+      seq: 1,
+      accepted: true,
+      latency: 45,
+    })
+
+    expect(result.current.avgLatency).toBe(45)
+  })
 
   it('ignores acknowledgements with unknown sequence numbers', () => {
     vi.spyOn(performance, 'now').mockReturnValue(100)
@@ -213,5 +213,74 @@ it('updates acknowledgement latency and average latency', () => {
     }
 
     expect(result.current.avgLatency).toBe(100)
+  })
+
+  it('sends keyboard movement and pick actions through the DataChannel', () => {
+    const channel = new MockDataChannel()
+
+    const keyActions = [
+      { key: 'w', action: 'MOVE_FORWARD' },
+      { key: 'ArrowUp', action: 'MOVE_FORWARD' },
+      { key: 's', action: 'MOVE_BACKWARD' },
+      { key: 'ArrowDown', action: 'MOVE_BACKWARD' },
+      { key: 'a', action: 'TURN_LEFT' },
+      { key: 'ArrowLeft', action: 'TURN_LEFT' },
+      { key: 'd', action: 'TURN_RIGHT' },
+      { key: 'ArrowRight', action: 'TURN_RIGHT' },
+      { key: 'e', action: 'PICK_OBJECT' },
+    ] as const
+
+    const { result } = renderHook(() => {
+      const keyboard = useKeyboardActions()
+
+      useActionChannel(
+        channel as unknown as RTCDataChannel,
+        keyboard.seq,
+        keyboard.lastAction,
+      )
+
+      return keyboard
+    })
+
+    keyActions.forEach(({ key, action }, index) => {
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key }))
+      })
+
+      expect(result.current.lastAction).toBe(action)
+      expect(result.current.seq).toBe(index + 1)
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key }))
+      })
+
+      expect(result.current.lastAction).toBe('NONE')
+    })
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x' }))
+    })
+
+    expect(result.current.lastAction).toBe('NONE')
+    expect(result.current.seq).toBe(keyActions.length)
+    expect(channel.send).toHaveBeenCalledTimes(keyActions.length)
+
+    const sentMessages = channel.send.mock.calls.map(
+      ([message]) => JSON.parse(message),
+    )
+
+    expect(
+      sentMessages.map(({ type, action, seq }) => ({
+        type,
+        action,
+        seq,
+      })),
+    ).toEqual(
+      keyActions.map(({ action }, index) => ({
+        type: 'action',
+        action,
+        seq: index + 1,
+      })),
+    )
   })
 })
