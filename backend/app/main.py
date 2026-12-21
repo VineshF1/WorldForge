@@ -1,9 +1,11 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.config import get_settings
+from backend.app.refinement import HoleRefiner, ModelUnavailableError
 from backend.app.scenes import router as scenes_router
 from backend.app.signaling import (
     OfferRequest,
@@ -14,6 +16,15 @@ from backend.app.signaling import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings = get_settings()
+    if settings.dit_checkpoint is not None:
+        try:
+            await asyncio.to_thread(
+                HoleRefiner(checkpoint_path=settings.dit_checkpoint).preload
+            )
+        except (ModelUnavailableError, ValueError):
+            # Keep the observed-scene fallback available when the model cannot load.
+            pass
     yield
     await close_all_peer_connections()
 

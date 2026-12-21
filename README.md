@@ -27,6 +27,18 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements/base.txt
 ```
 
+### Optional GPU / DiT refinement setup
+
+Hole refinement with the DiT model needs the model dependencies and, on an NVIDIA GPU machine such as an RTX 4060, a CUDA-enabled PyTorch build. Install `torch` and `torchvision` from the PyTorch wheel index matching the machine's CUDA version before installing `requirements/model.txt`:
+
+```bash
+# Example for CUDA 12.4 (replace cu124 with your installed CUDA version):
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+pip install -r requirements/model.txt
+```
+
+`HoleRefiner` defaults to `device="auto"`: it uses CUDA when `torch.cuda.is_available()` is true and falls back to CPU otherwise, so a CPU-only torch wheel stays on CPU. Set `WORLDFORGE_DIT_CHECKPOINT` to a DiT checkpoint to enable refinement; the backend preloads it at startup and refines holes asynchronously. See `docs/models/VAE.md` for the full environment details.
+
 Start the backend:
 
 ```bash

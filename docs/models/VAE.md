@@ -80,6 +80,8 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
 pip install -r requirements/model.txt
 ```
 
+For backend hole refinement, `HoleRefiner` defaults to `device="auto"` and selects CUDA only when the installed PyTorch build reports `torch.cuda.is_available()`; a CPU-only wheel remains on CPU.
+
 ### Recorded Package Versions (Verified on Python `3.14.3`)
 
 `requirements/model.txt` intentionally leaves versions unpinned; the exact versions installed and verified on `2026-12-10` are:
