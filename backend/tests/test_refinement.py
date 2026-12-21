@@ -1,0 +1,798 @@
+"""Day 12 tests: hole masks, DiT refinement hook, blending, and fallbacks."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+
+import numpy as np
+import pytest
+
+import backend.app.refinement as refinement_module
+from backend.app.actions import ActionQueue
+from backend.app.hole_mask import hole_bbox, latent_hole_mask, pixel_hole_mask
+from backend.app.refinement import (
+    ACTION_INDICES,
+    MODEL_UNAVAILABLE_LABEL,
+    NO_HOLE_LABEL,
+    PENDING_LABEL,
+    REFINEMENT_FAILED_LABEL,
+    HoleRefiner,
+    ModelUnavailableError,
+    frame_metadata_message,
+)
+from backend.app.render import CameraPose, SceneGeometry, SceneVideoTrack
+from backend.app.signaling import attach_frame_metadata
+
+BACKGROUND = (12, 13, 14)
+
+
+def _plane_geometry(n: int = 64, extent: float = 1.8, depth: float = -2.0) -> SceneGeometry:
+    lin = np.linspace(-extent, extent, n, dtype=np.float32)
+    yy, xx = np.meshgrid(lin, lin, indexing="ij")
+    positions = np.stack(
+        [xx.ravel(), yy.ravel(), np.full(n * n, depth, dtype=np.float32)], axis=1
+    )
+    colors = np.tile(np.array([220, 180, 140], dtype=np.uint8), (n * n, 1))
+    return SceneGeometry(positions, colors, 60.0, grid=(n, n))
+
+
+def _frame_with_right_hole(size: int = 64) -> np.ndarray:
+    frame = np.zeros((size, size, 3), dtype=np.uint8)
+    ys, xs = np.mgrid[0:size, 0:size]
+    observed = xs < size // 2
+    frame[..., 0] = np.where(observed, 100 + xs, 12)
+    frame[..., 1] = np.where(observed, 50 + ys, 13)
+    frame[..., 2] = np.where(observed, 180, 14)
+    return frame
+
+
+def test_hole_mask_on_synthetic_geometry_after_turn():
+    geometry = _plane_geometry()
+    start_frame = geometry.render(CameraPose())
+    start_pixel = pixel_hole_mask(start_frame)
+    start_latent = geometry.hole_mask(CameraPose())
+
+    assert start_pixel.shape == (512, 512)
+    assert start_pixel.dtype == np.bool_
+    assert start_latent.shape == (16, 16)
+    assert start_latent.dtype == np.bool_
+    assert start_pixel.mean() == 0.0
+    assert not start_latent.any()
+
+    pose = CameraPose()
+    pose.apply("TURN_LEFT")
+    turned_frame = geometry.render(pose)
+    turned_pixel = pixel_hole_mask(turned_frame)
+    turned_latent = geometry.hole_mask(pose)
+
+    assert turned_pixel.mean() > 0.0
+    assert turned_latent.any()
+    assert np.array_equal(turned_latent, latent_hole_mask(turned_pixel))
+
+    # Geometry behind the camera or at zero depth gives no reliable pixels.
+    behind = SceneGeometry(
+        np.array([[0.0, 0.0, 1.0]], dtype=np.float32),
+        np.array([[250, 250, 250]], dtype=np.uint8),
+        60.0,
+    )
+    no_depth = SceneGeometry(
+        np.array([[0.0, 0.0, 0.0]], dtype=np.float32),
+        np.array([[250, 250, 250]], dtype=np.uint8),
+        60.0,
+    )
+    for empty_geometry in (behind, no_depth):
+        frame = empty_geometry.render(CameraPose())
+        assert np.array_equal(frame, np.broadcast_to(
+            np.array(BACKGROUND, dtype=np.uint8), (512, 512, 3)
+        ))
+        assert pixel_hole_mask(frame).all()
+        assert empty_geometry.hole_mask(CameraPose()).all()
+
+
+def test_latent_mask_max_pools_any_hole_pixel_to_its_cell():
+    pixel = np.zeros((512, 512), dtype=bool)
+    pixel[31, 31] = True
+    latent = latent_hole_mask(pixel)
+    assert latent.sum() == 1
+    assert latent[0, 0]
+
+    pixel = np.zeros((512, 512), dtype=bool)
+    pixel[32, 32] = True
+    assert latent_hole_mask(pixel)[1, 1]
+
+    assert hole_bbox(np.zeros((4, 4), dtype=bool)) is None
+    box = np.zeros((4, 4), dtype=bool)
+    box[1:3, 2:4] = True
+    assert hole_bbox(box) == [2, 1, 4, 3]
+
+
+def test_invalid_hole_mask_and_inputs_rejected(tmp_path):
+    with pytest.raises(TypeError):
+        latent_hole_mask([[True] * 16 for _ in range(16)])
+    with pytest.raises(TypeError):
+        latent_hole_mask(np.zeros((16, 16), dtype=np.uint8))
+    with pytest.raises(ValueError):
+        latent_hole_mask(np.zeros((16, 32), dtype=bool))
+    with pytest.raises(ValueError):
+        latent_hole_mask(np.zeros((24, 24), dtype=bool))
+    with pytest.raises(ValueError):
+        latent_hole_mask(np.zeros((8, 8), dtype=bool))
+    with pytest.raises(ValueError):
+        latent_hole_mask(np.zeros((16, 16, 1), dtype=bool))
+    with pytest.raises(ValueError):
+        latent_hole_mask(np.zeros((0, 0), dtype=bool))
+    with pytest.raises(ValueError):
+        pixel_hole_mask(np.zeros((16, 16), dtype=np.uint8))
+    with pytest.raises(ValueError):
+        pixel_hole_mask(np.zeros((16, 16, 4), dtype=np.uint8))
+
+    refiner = HoleRefiner(checkpoint_path=tmp_path / "missing.pt")
+    frame = np.zeros((32, 32, 3), dtype=np.uint8)
+    with pytest.raises(ValueError):
+        refiner.refine(frame, "TURN_LEFT", pixel_mask=np.zeros((16, 16), dtype=bool))
+    with pytest.raises(TypeError):
+        refiner.refine(frame, "TURN_LEFT", pixel_mask=np.zeros((32, 32), dtype=np.uint8))
+    with pytest.raises(TypeError):
+        refiner.refine(frame, "TURN_LEFT", pixel_mask=[[False] * 32] * 32)
+    with pytest.raises(ValueError):
+        refiner.refine(frame, "SPIN")
+    with pytest.raises(TypeError):
+        refiner.refine(frame.astype(np.float32), "NONE")
+
+
+def test_model_unavailable_falls_back_with_unfilled_region_marked(tmp_path):
+    frame = _frame_with_right_hole()
+    refiner = HoleRefiner(checkpoint_path=tmp_path / "missing.pt")
+
+    result = refiner.refine(frame, "TURN_LEFT")
+
+    assert np.array_equal(result.frame, frame)
+    assert np.array_equal(result.pixel_hole_mask[:, 32:], np.ones((64, 32), dtype=bool))
+    assert not result.pixel_hole_mask[:, :32].any()
+    assert np.array_equal(result.generated_mask, result.pixel_hole_mask)
+    generated = result.metadata["generated"]
+    assert generated["filled"] is False
+    assert generated["reason"] == "model_unavailable"
+    assert generated["label"] == MODEL_UNAVAILABLE_LABEL
+    assert "not filled" in generated["label"]
+    assert "checkpoint not found" in generated["detail"]
+    assert str(tmp_path / "missing.pt") in generated["detail"]
+    assert generated["pixel_fraction"] == pytest.approx(0.5)
+    assert generated["latent_fraction"] == pytest.approx(0.5)
+    assert generated["latent_cells"] == 128
+    assert generated["bbox"] == [32, 0, 64, 64]
+    assert result.metadata["action_index"] == 3
+    assert result.metadata["latent_grid"] == [16, 16]
+    assert result.metadata["refine_ms"] is None
+
+
+def test_model_unavailable_when_modules_missing(monkeypatch, tmp_path):
+    frame = _frame_with_right_hole()
+    checkpoint = tmp_path / "ignored.pt"
+    checkpoint.write_bytes(b"ignored")
+
+    def missing_api():
+        raise ModuleNotFoundError("No module named 'models.dit.refine'")
+
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", missing_api)
+    result = HoleRefiner(checkpoint_path=checkpoint).refine(
+        frame, "TURN_RIGHT"
+    )
+
+    assert np.array_equal(result.frame, frame)
+    assert result.metadata["generated"]["filled"] is False
+    assert result.metadata["generated"]["reason"] == "model_unavailable"
+    assert "modules are unavailable" in result.metadata["generated"]["detail"]
+    assert result.metadata["action_index"] == 4
+
+
+def test_mask_empty_skips_model_and_returns_observed_metadata(monkeypatch):
+    def must_not_load():
+        raise AssertionError("model must not load when the hole mask is empty")
+
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", must_not_load)
+    frame = np.full((32, 32, 3), 90, dtype=np.uint8)
+    refiner = HoleRefiner()
+
+    result = refiner.refine(frame, "NONE")
+
+    assert np.array_equal(result.frame, frame)
+    assert result.latent_hole_mask.shape == (16, 16)
+    assert not result.latent_hole_mask.any()
+    assert not result.generated_mask.any()
+    generated = result.metadata["generated"]
+    assert generated["filled"] is False
+    assert generated["reason"] == "mask_empty"
+    assert generated["label"] == NO_HOLE_LABEL
+    assert generated["pixel_fraction"] == 0.0
+    assert generated["latent_fraction"] == 0.0
+    assert generated["bbox"] is None
+    assert generated["latent_cells"] == 0
+    assert result.metadata["action_index"] == 0
+
+
+def test_action_indices_match_frozen_contract():
+    assert ACTION_INDICES == {
+        "NONE": 0,
+        "MOVE_FORWARD": 1,
+        "MOVE_BACKWARD": 2,
+        "TURN_LEFT": 3,
+        "TURN_RIGHT": 4,
+        "PICK_OBJECT": 5,
+        "STOP": 6,
+        "RESET": 7,
+    }
+
+
+def test_scene_track_emits_generated_region_metadata_for_turn(tmp_path):
+    geometry = SceneGeometry(
+        positions=np.array([[0.0, 0.0, -1.0]], dtype=np.float32),
+        colors=np.array([[255, 255, 255]], dtype=np.uint8),
+        vertical_fov_degrees=60.0,
+    )
+    queue = ActionQueue()
+    track = SceneVideoTrack(
+        geometry,
+        queue,
+        width=96,
+        height=96,
+        fps=1000,
+        refiner=HoleRefiner(checkpoint_path=tmp_path / "missing.pt"),
+    )
+    messages: list[dict[str, object]] = []
+    track.set_frame_callback(messages.append)
+
+    asyncio.run(track.recv())
+
+    assert len(messages) == 1
+    first = messages[0]
+    assert first["type"] == "frame"
+    assert first["frame_index"] == 0
+    assert first["action"] == "NONE"
+    assert first["pixel_shape"] == [96, 96]
+    assert first["latent_grid"] == [16, 16]
+    generated = first["generated"]
+    assert isinstance(generated, dict)
+    assert generated["filled"] is False
+    assert generated["reason"] == "model_unavailable"
+    assert generated["label"] == MODEL_UNAVAILABLE_LABEL
+    assert 0.0 < generated["pixel_fraction"] <= 1.0
+    assert generated["bbox"] is not None
+    assert track.last_refinement is not None
+    assert track.last_metadata == first
+
+    queue.submit("TURN_LEFT", 1)
+    asyncio.run(track.recv())
+
+    second = messages[-1]
+    assert second["frame_index"] == 1
+    assert second["action"] == "TURN_LEFT"
+    assert second["action_index"] == 3
+    assert second["generated"]["pixel_fraction"] > 0.99
+    assert frame_metadata_message({"action": "TURN_LEFT"}, 4) == {
+        "type": "frame",
+        "frame_index": 4,
+        "action": "TURN_LEFT",
+    }
+
+    track.set_frame_callback(None)
+    asyncio.run(track.recv())
+    assert len(messages) == 2
+
+
+class _FakeChannel:
+    def __init__(self) -> None:
+        self.readyState = "open"
+        self.sent: list[str] = []
+        self.handlers: dict[str, object] = {}
+
+    def send(self, data: str) -> None:
+        self.sent.append(data)
+
+    def on(self, event: str, handler=None):
+        if handler is None:
+            def decorator(func):
+                self.handlers[event] = func
+                return func
+
+            return decorator
+        self.handlers[event] = handler
+        return handler
+
+
+def test_frame_metadata_attaches_to_datachannel_and_clears_on_close(tmp_path):
+    geometry = SceneGeometry(
+        positions=np.array([[0.0, 0.0, -1.0]], dtype=np.float32),
+        colors=np.array([[255, 255, 255]], dtype=np.uint8),
+        vertical_fov_degrees=60.0,
+    )
+    track = SceneVideoTrack(
+        geometry,
+        ActionQueue(),
+        width=64,
+        height=64,
+        fps=1000,
+        refiner=HoleRefiner(checkpoint_path=tmp_path / "missing.pt"),
+    )
+    channel = _FakeChannel()
+    attach_frame_metadata(track, channel)
+
+    asyncio.run(track.recv())
+
+    assert len(channel.sent) == 1
+    payload = json.loads(channel.sent[0])
+    assert payload["type"] == "frame"
+    assert payload["frame_index"] == 0
+    assert payload["generated"]["filled"] is False
+    assert payload["generated"]["label"] == MODEL_UNAVAILABLE_LABEL
+
+    assert "close" in channel.handlers
+    channel.handlers["close"]()
+    asyncio.run(track.recv())
+    assert len(channel.sent) == 1
+
+
+class _FakeVAE:
+    """Torch VAE stand-in with SDVAE's encode/decode shapes."""
+
+    def __init__(self) -> None:
+        self.encode_calls = 0
+
+    def encode(self, frames):
+        import torch
+        import torch.nn.functional as F
+
+        self.encode_calls += 1
+        pooled = F.adaptive_avg_pool2d(frames, (16, 16))
+        return torch.cat([pooled[:, :3], pooled.mean(dim=1, keepdim=True)], dim=1)
+
+    def decode(self, latents):
+        import torch.nn.functional as F
+
+        base = latents[:, :3]
+        return F.interpolate(
+            base, size=(128, 128), mode="bilinear", align_corners=False
+        ).clamp(-1.0, 1.0)
+
+
+def test_refined_hole_preserves_observed_pixels_and_labels_generated(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from models.dit.model import ActionConditionedDiT, DiTConfig
+    from models.dit.refine import GENERATED_REGION_LABEL
+
+    torch.manual_seed(0)
+    config = DiTConfig(
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        mlp_ratio=2.0,
+        context_frames=4,
+    )
+    model = ActionConditionedDiT(config).eval()
+    fake_vae = _FakeVAE()
+
+    real_api = refinement_module._load_refinement_api()
+    calls: list[dict[str, object]] = []
+
+    def spy_api():
+        def spy_refine(model_, context, action, hole_mask, **kwargs):
+            calls.append(
+                {
+                    "action": action,
+                    "mask_shape": tuple(hole_mask.shape),
+                    "mask_dtype": hole_mask.dtype,
+                    "context_shape": tuple(context.shape),
+                    "observed_shape": tuple(kwargs["observed_latent"].shape),
+                    "steps": kwargs["num_inference_steps"],
+                    "seed": kwargs["seed"],
+                    "renderer_action": kwargs["renderer_metadata"]["action"],
+                }
+            )
+            return real_api["refine_latents"](
+                model_, context, action, hole_mask, **kwargs
+            )
+
+        return {**real_api, "refine_latents": spy_refine}
+
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", spy_api)
+    refiner = HoleRefiner(
+        model=model, vae=fake_vae, num_inference_steps=2, seed=7
+    )
+    frame = _frame_with_right_hole()
+
+    result = refiner.refine(frame, "TURN_LEFT")
+
+    assert fake_vae.encode_calls == 1
+    assert [call["action"] for call in calls] == [3]
+    assert calls[0]["mask_shape"] == (16, 16)
+    assert calls[0]["mask_dtype"] == torch.bool
+    assert calls[0]["context_shape"] == (4, 4, 16, 16)
+    assert calls[0]["observed_shape"] == (4, 16, 16)
+    assert calls[0]["steps"] == 2
+    assert calls[0]["seed"] == 7
+    assert calls[0]["renderer_action"] == "TURN_LEFT"
+
+    expected_hole = np.zeros((64, 64), dtype=bool)
+    expected_hole[:, 32:] = True
+    assert np.array_equal(result.pixel_hole_mask, expected_hole)
+    assert np.array_equal(result.generated_mask, expected_hole)
+    assert np.array_equal(result.latent_hole_mask, latent_hole_mask(expected_hole))
+    assert np.array_equal(result.frame[~expected_hole], frame[~expected_hole])
+    assert not np.array_equal(result.frame[expected_hole], frame[expected_hole])
+
+    generated = result.metadata["generated"]
+    assert generated["filled"] is True
+    assert generated["reason"] == "refined"
+    assert generated["label"] == GENERATED_REGION_LABEL
+    assert generated["pixel_fraction"] == pytest.approx(0.5)
+    assert generated["latent_fraction"] == pytest.approx(0.5)
+    assert generated["latent_cells"] == 128
+    assert generated["bbox"] == [32, 0, 64, 64]
+    assert generated["detail"] is None
+    assert result.metadata["action"] == "TURN_LEFT"
+    assert result.metadata["action_index"] == 3
+    assert result.metadata["refine_ms"] is not None
+    assert result.metadata["refine_ms"] >= 0.0
+    assert result.metadata["elapsed_ms"] >= result.metadata["refine_ms"]
+    assert result.metadata["num_inference_steps"] == 2
+    assert result.metadata["seed"] == 7
+
+    right = refiner.refine(frame, "TURN_RIGHT")
+    assert [call["action"] for call in calls] == [3, 4]
+    assert right.metadata["action"] == "TURN_RIGHT"
+    assert right.metadata["action_index"] == 4
+    assert fake_vae.encode_calls == 2
+
+
+def test_latent_mask_matches_pavan_refinement_contract():
+    torch = pytest.importorskip("torch")
+    from models.dit.refine import (
+        downsample_hole_mask,
+        hole_mask_from_render_frame,
+    )
+
+    geometry = _plane_geometry()
+    pose = CameraPose()
+    pose.apply("TURN_LEFT")
+    frame = geometry.render(pose)
+    pixel_mask = pixel_hole_mask(frame)
+    ours = latent_hole_mask(pixel_mask)
+
+    from_frame = hole_mask_from_render_frame(frame)
+    assert from_frame.dtype == torch.bool
+    assert tuple(from_frame.shape) == (16, 16)
+    assert np.array_equal(ours, from_frame.numpy())
+
+    direct = downsample_hole_mask(torch.from_numpy(pixel_mask), latent_size=16)
+    assert np.array_equal(ours, direct.squeeze(0).squeeze(0).numpy())
+
+    tiny = np.zeros((512, 512), dtype=bool)
+    tiny[500, 20] = True
+    assert np.array_equal(
+        latent_hole_mask(tiny),
+        downsample_hole_mask(torch.from_numpy(tiny), latent_size=16)
+        .squeeze(0)
+        .squeeze(0)
+        .numpy(),
+    )
+
+
+def test_preload_loads_engine_once_and_reuses_cache(monkeypatch, tmp_path):
+    checkpoint = tmp_path / "fake.pt"
+    checkpoint.write_bytes(b"fake")
+    load_calls: list[tuple[object, str]] = []
+    vae_calls: list[str] = []
+
+    class _FakeModel:
+        class config:
+            latent_size = 16
+
+    class _FakeVAE:
+        def __init__(self, *, device: str = "cpu") -> None:
+            vae_calls.append(device)
+
+    def load_checkpoint(path, *, device="cpu"):
+        load_calls.append((path, device))
+        return _FakeModel(), {}
+
+    def fake_api():
+        return {
+            "torch": None,
+            "load_checkpoint": load_checkpoint,
+            "decode_refined_frame": None,
+            "refine_latents": None,
+            "SDVAE": _FakeVAE,
+        }
+
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", fake_api)
+    monkeypatch.setattr(refinement_module, "_ENGINE_CACHE", {})
+
+    first = HoleRefiner(checkpoint_path=checkpoint)
+    second = HoleRefiner(checkpoint_path=checkpoint)
+    first.preload()
+    second.preload()
+
+    assert len(load_calls) == 1
+    assert load_calls[0] == (checkpoint, "cpu")
+    assert vae_calls == ["cpu"]
+    assert first.resolved_device == "cpu"
+    assert second.resolved_device == "cpu"
+
+
+def test_auto_device_selects_cuda_when_available(monkeypatch, tmp_path):
+    checkpoint = tmp_path / "fake-cuda.pt"
+    checkpoint.write_bytes(b"fake")
+    load_calls: list[str] = []
+    vae_calls: list[str] = []
+
+    class _FakeModel:
+        class config:
+            latent_size = 16
+
+    class _FakeVAE:
+        def __init__(self, *, device: str = "cpu") -> None:
+            vae_calls.append(device)
+
+    class _FakeCuda:
+        @staticmethod
+        def is_available() -> bool:
+            return True
+
+    class _FakeTorch:
+        cuda = _FakeCuda()
+
+    def load_checkpoint(path, *, device="cpu"):
+        load_calls.append(device)
+        return _FakeModel(), {}
+
+    def fake_api():
+        return {
+            "torch": _FakeTorch(),
+            "load_checkpoint": load_checkpoint,
+            "decode_refined_frame": None,
+            "refine_latents": None,
+            "SDVAE": _FakeVAE,
+        }
+
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", fake_api)
+    monkeypatch.setattr(refinement_module, "_ENGINE_CACHE", {})
+
+    refiner = HoleRefiner(checkpoint_path=checkpoint)
+    refiner.preload()
+
+    assert refiner.resolved_device == "cuda"
+    assert load_calls == ["cuda"]
+    assert vae_calls == ["cuda"]
+
+    # Explicit cpu still wins on a CUDA machine.
+    cpu_refiner = HoleRefiner(checkpoint_path=checkpoint, device="cpu")
+    monkeypatch.setattr(refinement_module, "_ENGINE_CACHE", {})
+    cpu_refiner.preload()
+    assert cpu_refiner.resolved_device == "cpu"
+    assert load_calls == ["cuda", "cpu"]
+    assert vae_calls == ["cuda", "cpu"]
+
+
+def test_auto_device_falls_back_to_cpu_when_cuda_probe_fails(monkeypatch, tmp_path):
+    checkpoint = tmp_path / "fake-broken-cuda.pt"
+    checkpoint.write_bytes(b"fake")
+    load_calls: list[str] = []
+
+    class _FakeModel:
+        class config:
+            latent_size = 16
+
+    class _FakeVAE:
+        def __init__(self, *, device: str = "cpu") -> None:
+            self.device = device
+
+    class _BrokenCuda:
+        @staticmethod
+        def is_available() -> bool:
+            raise RuntimeError("driver probe failed")
+
+    class _FakeTorch:
+        cuda = _BrokenCuda()
+
+    def load_checkpoint(path, *, device="cpu"):
+        load_calls.append(device)
+        return _FakeModel(), {}
+
+    monkeypatch.setattr(
+        refinement_module,
+        "_load_refinement_api",
+        lambda: {
+            "torch": _FakeTorch(),
+            "load_checkpoint": load_checkpoint,
+            "decode_refined_frame": None,
+            "refine_latents": None,
+            "SDVAE": _FakeVAE,
+        },
+    )
+    monkeypatch.setattr(refinement_module, "_ENGINE_CACHE", {})
+
+    refiner = HoleRefiner(checkpoint_path=checkpoint)
+    refiner.preload()
+
+    assert refiner.resolved_device == "cpu"
+    assert load_calls == ["cpu"]
+
+    with pytest.raises(ValueError):
+        HoleRefiner(device="")
+    with pytest.raises(ValueError):
+        HoleRefiner(device=123)  # type: ignore[arg-type]
+
+
+def test_preload_missing_checkpoint_raises_unavailable(tmp_path):
+    missing = tmp_path / "missing.pt"
+    refiner = HoleRefiner(checkpoint_path=missing)
+
+    with pytest.raises(ModelUnavailableError, match="checkpoint not found"):
+        refiner.preload()
+
+    frame = _frame_with_right_hole()
+    result = refiner.refine(frame, "TURN_LEFT")
+    assert result.metadata["generated"]["reason"] == "model_unavailable"
+    assert str(missing) in result.metadata["generated"]["detail"]
+    assert np.array_equal(result.frame, frame)
+
+
+def test_failure_result_marks_unfilled_region_without_faking_a_fill():
+    frame = _frame_with_right_hole()
+    refiner = HoleRefiner()
+    result = refiner.failure_result(frame, "TURN_RIGHT", "boom")
+
+    assert np.array_equal(result.frame, frame)
+    assert np.array_equal(result.generated_mask, result.pixel_hole_mask)
+    generated = result.metadata["generated"]
+    assert generated["filled"] is False
+    assert generated["reason"] == "refinement_failed"
+    assert generated["label"] == REFINEMENT_FAILED_LABEL
+    assert generated["detail"] == "boom"
+    assert generated["bbox"] == [32, 0, 64, 64]
+    assert result.metadata["action_index"] == 4
+
+
+class _GatedFakeVAE(_FakeVAE):
+    """Fake VAE that blocks inside decode until released."""
+
+    def __init__(self, release: threading.Event) -> None:
+        super().__init__()
+        self.release = release
+        self.decode_started = threading.Event()
+
+    def decode(self, latents):
+        self.decode_started.set()
+        assert self.release.wait(timeout=15)
+        return super().decode(latents)
+
+
+def test_scene_track_refines_in_background_and_swaps_refined_frame():
+    torch = pytest.importorskip("torch")
+    from models.dit.model import ActionConditionedDiT, DiTConfig
+    from models.dit.refine import GENERATED_REGION_LABEL
+
+    torch.manual_seed(0)
+    config = DiTConfig(
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        mlp_ratio=2.0,
+        context_frames=4,
+    )
+    model = ActionConditionedDiT(config).eval()
+    release = threading.Event()
+    fake_vae = _GatedFakeVAE(release)
+    refiner = HoleRefiner(
+        model=model, vae=fake_vae, num_inference_steps=1, seed=0
+    )
+    xs = np.linspace(-0.8, 0.0, 16, dtype=np.float32)
+    ys = np.linspace(-0.6, 0.6, 16, dtype=np.float32)
+    xx, yy = np.meshgrid(xs, ys)
+    geometry = SceneGeometry(
+        positions=np.stack(
+            [xx.ravel(), yy.ravel(), np.full(xx.size, -1.5, dtype=np.float32)],
+            axis=1,
+        ),
+        colors=np.tile(np.array([200, 150, 100], dtype=np.uint8), (xx.size, 1)),
+        vertical_fov_degrees=60.0,
+        grid=(16, 16),
+    )
+    track = SceneVideoTrack(
+        geometry, ActionQueue(), width=64, height=64, fps=1000, refiner=refiner
+    )
+    messages: list[dict[str, object]] = []
+    track.set_frame_callback(messages.append)
+    rendered = geometry.render(CameraPose(), 64, 64)
+
+    started = time.perf_counter()
+    asyncio.run(track.recv())
+    first_elapsed = time.perf_counter() - started
+
+    assert first_elapsed < 5.0
+    assert len(messages) == 1
+    assert messages[0]["generated"]["reason"] == "refining"
+    assert messages[0]["generated"]["filled"] is False
+    assert messages[0]["generated"]["label"] == PENDING_LABEL
+    assert track.last_refinement is not None
+    assert np.array_equal(track.last_refinement.frame, rendered)
+    assert fake_vae.decode_started.wait(timeout=15)
+
+    release.set()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        asyncio.run(track.recv())
+        if track.last_metadata["generated"]["reason"] == "refined":
+            break
+        time.sleep(0.02)
+
+    assert track.last_metadata["generated"]["reason"] == "refined"
+    result = track.last_refinement
+    assert result is not None
+    holes = result.pixel_hole_mask
+    assert holes.any()
+    assert (~holes).any()
+    assert np.array_equal(result.frame[~holes], rendered[~holes])
+    assert not np.array_equal(result.frame[holes], rendered[holes])
+    assert np.array_equal(result.generated_mask, holes)
+    assert result.metadata["generated"]["filled"] is True
+    assert result.metadata["generated"]["label"] == GENERATED_REGION_LABEL
+    assert result.metadata["action"] == "NONE"
+    assert messages[-1]["generated"]["reason"] == "refined"
+    assert fake_vae.encode_calls == 1
+
+
+def test_scene_track_worker_failure_falls_back_once(tmp_path):
+    checkpoint = tmp_path / "unused.pt"
+    checkpoint.write_bytes(b"unused")
+
+    class _BrokenRefiner(HoleRefiner):
+        attempts = 0
+
+        def refine(self, rendered_rgb, action, *, pixel_mask=None):
+            type(self).attempts += 1
+            raise RuntimeError("boom")
+
+    geometry = SceneGeometry(
+        positions=np.array([[0.0, 0.0, -1.0]], dtype=np.float32),
+        colors=np.array([[255, 255, 255]], dtype=np.uint8),
+        vertical_fov_degrees=60.0,
+    )
+    track = SceneVideoTrack(
+        geometry,
+        ActionQueue(),
+        width=64,
+        height=64,
+        fps=1000,
+        refiner=_BrokenRefiner(checkpoint_path=checkpoint),
+    )
+    messages: list[dict[str, object]] = []
+    track.set_frame_callback(messages.append)
+    rendered = geometry.render(CameraPose(), 64, 64)
+
+    asyncio.run(track.recv())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if track.last_metadata["generated"]["reason"] == "refinement_failed":
+            break
+        asyncio.run(track.recv())
+        time.sleep(0.01)
+
+    assert track.last_metadata["generated"]["reason"] == "refinement_failed"
+    result = track.last_refinement
+    assert result is not None
+    assert np.array_equal(result.frame, rendered)
+    assert np.array_equal(result.generated_mask, result.pixel_hole_mask)
+    assert result.pixel_hole_mask.any()
+    generated = result.metadata["generated"]
+    assert generated["filled"] is False
+    assert generated["label"] == REFINEMENT_FAILED_LABEL
+    assert "boom" in generated["detail"]
+
+    asyncio.run(track.recv())
+    asyncio.run(track.recv())
+    assert _BrokenRefiner.attempts == 1
+    assert track.last_metadata["generated"]["reason"] == "refinement_failed"

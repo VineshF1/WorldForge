@@ -2,16 +2,17 @@ import asyncio
 import json
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from aiortc import RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
 from aiortc import sdp as aio_sdp
+from aiortc.exceptions import InvalidStateError
 from pydantic import BaseModel
 
 from .actions import ActionQueue
 from .active_scene import get_active_scene_id
 from .config import get_settings
-from .render import build_scene_track
+from .render import SceneVideoTrack, build_scene_track
 from .tracks import DummyVideoTrack
 
 _peer_connections: set[RTCPeerConnection] = set()
@@ -98,6 +99,24 @@ def _action_ack(queue: ActionQueue, message: str) -> str | None:
     return _ack(seq, accepted=True)
 
 
+def attach_frame_metadata(track: SceneVideoTrack, channel: Any) -> None:
+    """Stream frame refinement metadata over an open DataChannel."""
+    def send_frame_metadata(metadata: dict[str, object]) -> None:
+        if channel.readyState != "open":
+            return
+        try:
+            channel.send(json.dumps(metadata))
+        except (ConnectionError, InvalidStateError, OSError, RuntimeError, ValueError):
+            # The peer can close between the state check and the send.
+            return
+
+    track.set_frame_callback(send_frame_metadata)
+
+    @channel.on("close")
+    def on_close() -> None:
+        track.set_frame_callback(None)
+
+
 async def handle_offer(request: OfferRequest) -> dict[str, str]:
     validate_offer_sdp(request.sdp)
 
@@ -117,6 +136,9 @@ async def handle_offer(request: OfferRequest) -> dict[str, str]:
 
     @pc.on("datachannel")
     def on_datachannel(channel) -> None:
+        if isinstance(track, SceneVideoTrack):
+            attach_frame_metadata(track, channel)
+
         @channel.on("message")
         def on_message(message) -> None:
             if not isinstance(message, str):
