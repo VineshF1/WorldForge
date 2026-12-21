@@ -304,6 +304,12 @@ function App() {
               upload them. Uploaded photos are stored locally by the backend
               and are not logged.
             </p>
+
+            <p className="simulation-limitations">
+              A single-photo scene only estimates geometry from that view;
+              areas beyond it are approximate. Interactions have no physics or
+              persistent object state.
+            </p>
           </section>
         </aside>
       </div>

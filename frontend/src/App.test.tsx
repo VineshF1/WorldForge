@@ -167,6 +167,12 @@ describe('Photo upload form', () => {
         /photos remain on this machine until you explicitly upload them\. Uploaded photos are stored locally by the backend and are not logged/i,
       ),
     ).toBeInTheDocument()
+
+    expect(
+      screen.getByText(
+        /areas beyond it are approximate\. interactions have no physics or persistent object state/i,
+      ),
+    ).toBeInTheDocument()
   })
 
   it('accepts a valid JPEG and displays its local name and size', async () => {
