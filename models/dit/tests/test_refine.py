@@ -1,0 +1,220 @@
+"""Unit, parameter-use, and cross-module tests for models.dit.refine."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+
+from models.dit.checkpoint import load_checkpoint
+from models.dit.refine import (
+    GENERATED_REGION_LABEL,
+    decode_refined_frame,
+    downsample_hole_mask,
+    hole_mask_from_render_frame,
+    refine_latents,
+)
+from models.dit.train import train_dit
+from models.vae.latent_io import save_latents
+from models.vae.sdvae import SDVAE
+from training.dataset import ContextWindowDataset, EpisodeLatents
+
+
+def _write_synthetic_episode(path: Path, num_frames: int = 8, seed: int = 5) -> Path:
+    rng = np.random.default_rng(seed)
+    save_latents(
+        path,
+        rng.standard_normal((num_frames, 4, 16, 16), dtype=np.float32),
+        np.arange(num_frames, dtype=np.int64) % 8,
+        np.arange(num_frames, dtype=np.int64),
+        0.18215,
+        "stabilityai/sd-vae-ft-mse",
+        path.stem,
+    )
+    return path
+
+
+def test_mask_alignment_from_512_128_and_render_frame() -> None:
+    mask_512 = torch.zeros((512, 512), dtype=torch.bool)
+    mask_512[:, 480:] = True
+    aligned_512 = downsample_hole_mask(mask_512, latent_size=16)
+    assert aligned_512.shape == (1, 1, 16, 16)
+    assert aligned_512.dtype == torch.bool
+    assert not aligned_512[0, 0, :, :15].any()
+    assert aligned_512[0, 0, :, 15].all()
+
+    mask_128 = torch.zeros((2, 128, 128), dtype=torch.bool)
+    mask_128[0, 0:8, 0:8] = True
+    aligned_128 = downsample_hole_mask(mask_128, latent_size=16)
+    assert aligned_128.shape == (2, 1, 16, 16)
+    assert aligned_128[0, 0, 0, 0].item() is True
+    assert not aligned_128[1].any()
+
+    frame_512 = np.full((512, 512, 3), 180, dtype=np.uint8)
+    frame_512[:, :32] = np.array((12, 13, 14), dtype=np.uint8)
+    from_frame = hole_mask_from_render_frame(frame_512, latent_size=16)
+    assert from_frame.shape == (16, 16)
+    assert from_frame[:, 0].all()
+    assert not from_frame[:, 1:].any()
+
+
+def test_hole_only_changes_and_deterministic_checkpoint_reload(tmp_path: Path) -> None:
+    npz_path = _write_synthetic_episode(tmp_path / "ep_1001.npz")
+    summary = train_dit(
+        [npz_path],
+        steps=2,
+        batch_size=2,
+        seed=42,
+        device="cpu",
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        out_dir=tmp_path / "ckpt",
+        checkpoint_name="refine_test.pt",
+    )
+    ckpt_path = Path(str(summary["checkpoint_path"]))
+    model_a, _ = load_checkpoint(ckpt_path, device="cpu")
+    model_b, _ = load_checkpoint(ckpt_path, device="cpu")
+
+    ep = EpisodeLatents(npz_path)
+    sample = ContextWindowDataset([ep], context=4)[0]
+    context = sample["context"]
+    observed = sample["target"]
+
+    hole_mask = torch.zeros((16, 16), dtype=torch.bool)
+    hole_mask[:, 12:] = True
+
+    res_a = refine_latents(
+        model_a,
+        context,
+        3,
+        hole_mask,
+        observed_latent=observed,
+        renderer_metadata={"camera_yaw": 30.0},
+        num_inference_steps=4,
+        seed=123,
+    )
+    res_b = refine_latents(
+        model_b,
+        context,
+        3,
+        hole_mask,
+        observed_latent=observed,
+        renderer_metadata={"camera_yaw": 30.0},
+        num_inference_steps=4,
+        seed=123,
+    )
+
+    refined = res_a["refined_latent"]
+    assert refined.shape == (4, 16, 16)
+    assert torch.equal(refined, res_b["refined_latent"])
+    assert res_a["generated_label"] == GENERATED_REGION_LABEL
+    assert res_a["renderer_metadata"]["generated_label"] == GENERATED_REGION_LABEL
+    assert res_a["hole_fraction"] == pytest.approx(0.25)
+
+    # Outside the hole must be preserved verbatim.
+    outside_diff = (refined[:, ~hole_mask] - observed[:, ~hole_mask]).abs().max().item()
+    assert outside_diff == 0.0
+
+    # Inside the hole must be synthesized (different from observed).
+    inside_diff = (refined[:, hole_mask] - observed[:, hole_mask]).abs().mean().item()
+    assert inside_diff > 0.0
+
+
+def test_refinement_parameter_use_and_invalid_inputs(tmp_path: Path) -> None:
+    npz_path = _write_synthetic_episode(tmp_path / "ep_1002.npz")
+    summary = train_dit(
+        [npz_path],
+        steps=2,
+        batch_size=2,
+        seed=7,
+        device="cpu",
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        out_dir=tmp_path / "ckpt",
+        checkpoint_name="params.pt",
+    )
+    model, _ = load_checkpoint(Path(str(summary["checkpoint_path"])), device="cpu")
+
+    ctx = torch.randn(1, 4, 4, 16, 16)
+    obs = torch.randn(1, 4, 16, 16)
+    hole = torch.ones((16, 16), dtype=torch.bool)
+
+    r_act3 = refine_latents(model, ctx, 3, hole, observed_latent=obs, num_inference_steps=3, seed=9)
+    r_act4 = refine_latents(model, ctx, 4, hole, observed_latent=obs, num_inference_steps=3, seed=9)
+    r_seed = refine_latents(model, ctx, 3, hole, observed_latent=obs, num_inference_steps=3, seed=99)
+    assert not torch.allclose(r_act3["refined_latent"], r_act4["refined_latent"])
+    assert not torch.allclose(r_act3["refined_latent"], r_seed["refined_latent"])
+
+    with pytest.raises(ValueError, match="dtype torch.bool"):
+        refine_latents(model, ctx, 3, torch.ones((16, 16), dtype=torch.float32))
+
+    with pytest.raises(ValueError, match="integer square multiple"):
+        downsample_hole_mask(torch.zeros((100, 100), dtype=torch.bool), latent_size=16)
+
+    with pytest.raises(ValueError, match="action indices must be in 0..7"):
+        refine_latents(model, ctx, 8, hole, observed_latent=obs)
+
+
+def test_cross_module_refine_and_sdvae_decode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    npz_path = _write_synthetic_episode(tmp_path / "ep_1003.npz")
+    summary = train_dit(
+        [npz_path],
+        steps=2,
+        batch_size=2,
+        seed=42,
+        device="cpu",
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        out_dir=tmp_path / "ckpt",
+        checkpoint_name="cross_refine.pt",
+    )
+    model, _ = load_checkpoint(Path(str(summary["checkpoint_path"])), device="cpu")
+    ep = EpisodeLatents(npz_path)
+    sample = ContextWindowDataset([ep], context=4)[0]
+
+    hole_512 = torch.zeros((512, 512), dtype=torch.bool)
+    hole_512[:, 256:] = True
+    refined = refine_latents(
+        model,
+        sample["context"],
+        4,
+        hole_512,
+        observed_latent=sample["target"],
+        num_inference_steps=2,
+        seed=42,
+    )
+
+    class _FakeAE:
+        def to(self, _device: torch.device) -> _FakeAE:
+            return self
+
+        def eval(self) -> _FakeAE:
+            return self
+
+        def decode(self, z: torch.Tensor) -> SimpleNamespace:
+            return SimpleNamespace(sample=torch.zeros((z.shape[0], 3, 128, 128), dtype=z.dtype))
+
+    monkeypatch.setattr(
+        "models.vae.sdvae.AutoencoderKL.from_pretrained",
+        lambda *_args, **_kwargs: _FakeAE(),
+    )
+    vae = SDVAE(device="cpu")
+    decoded = decode_refined_frame(
+        refined["refined_latent"],
+        vae,
+        hole_mask=refined["hole_mask"],
+    )
+    assert decoded["frame"].shape == (3, 128, 128)
+    assert decoded["generated_pixel_mask"].shape == (128, 128)
+    assert decoded["generated_pixel_mask"][:, 64:].all()
+    assert not decoded["generated_pixel_mask"][:, :64].any()
+    assert decoded["generated_label"] == GENERATED_REGION_LABEL
