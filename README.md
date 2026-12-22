@@ -39,6 +39,16 @@ pip install -r requirements/model.txt
 
 `HoleRefiner` defaults to `device="auto"`: it uses CUDA when `torch.cuda.is_available()` is true and falls back to CPU otherwise, so a CPU-only torch wheel stays on CPU. Set `WORLDFORGE_DIT_CHECKPOINT` to a DiT checkpoint to enable refinement; the backend preloads it at startup and refines holes asynchronously. See `docs/models/VAE.md` for the full environment details.
 
+### Photo upload / reconstruction setup
+
+The `POST /api/scenes` upload pipeline runs monocular depth/normals inference
+and builds the layered scene. Install `requirements/reconstruction.txt` (CPU
+torch + transformers; ~99 MB weights download to the Hugging Face cache) in the
+backend environment to enable it. Base installs still serve the Week 1 dummy
+stream, and the upload returns `503` when the depth dependencies are missing.
+The endpoints and the upload → walkthrough flow are documented in
+`docs/week2/API.md`.
+
 Start the backend:
 
 ```bash
@@ -67,6 +77,8 @@ With the backend running, the WebRTC scripts exercise the real transport:
 ```bash
 python scripts/check_signaling.py   # DataChannel handshake and ping/pong
 python scripts/check_stream.py      # receives 10 frames of the dummy video track
+python scripts/check_actions.py     # 100 actions over the DataChannel, ack latency
+python scripts/check_actions.py --video  # same loop through the active scene track
 ```
 
 The frontend checks run from `frontend/`:

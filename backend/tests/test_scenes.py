@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from backend.app.active_scene import get_active_scene_id
 from backend.app.config import get_settings
 from backend.app.main import app
 
@@ -59,8 +60,13 @@ def test_upload_stores_photo_and_returns_metadata(client, uploads_dir):
     assert len(body["scene_id"]) == 32
     assert set(body["scene_id"]) <= set("0123456789abcdef")
     assert (body["width"], body["height"]) == (1024, 768)
-    stored = uploads_dir / body["scene_id"] / "source.png"
+    scene_dir = uploads_dir / body["scene_id"]
+    stored = scene_dir / "source.png"
     assert stored.read_bytes() == payload
+    assert (scene_dir / "depth.npy").is_file()
+    assert (scene_dir / "normals.png").is_file()
+    assert (scene_dir / "scene" / "scene.json").is_file()
+    assert get_active_scene_id() == body["scene_id"]
     assert body["warnings"] == [
         (
             "FOV assumed: no usable EXIF focal length and sensor width; "

@@ -336,6 +336,8 @@ class SceneVideoTrack(VideoStreamTrack):
         height: int = HEIGHT,
         fps: int = FPS,
         refiner: HoleRefiner | None = None,
+        scene_id: str | None = None,
+        uploads_dir: Path | None = None,
     ) -> None:
         super().__init__()
         self._geometry = geometry
@@ -343,6 +345,8 @@ class SceneVideoTrack(VideoStreamTrack):
         self._width = width
         self._height = height
         self._fps = fps
+        self._scene_id = scene_id
+        self._uploads_dir = uploads_dir
         self._pose = CameraPose()
         self._index = 0
         self._started: float | None = None
@@ -369,6 +373,18 @@ class SceneVideoTrack(VideoStreamTrack):
         return self._pose
 
     @property
+    def scene_id(self) -> str | None:
+        return self._scene_id
+
+    @property
+    def uploads_dir(self) -> Path | None:
+        return self._uploads_dir
+
+    @property
+    def frames_sent(self) -> int:
+        return self._index
+
+    @property
     def imagined_picks(self) -> int:
         return self._imagined_picks
 
@@ -390,7 +406,12 @@ class SceneVideoTrack(VideoStreamTrack):
         self._on_frame = callback
 
     def stop(self) -> None:
-        self._stopped = True
+        """End this session: drop callbacks/jobs so no further work starts."""
+        with self._refine_lock:
+            self._stopped = True
+            self._on_frame = None
+            self._pending_job = None
+            self._completed_results.clear()
 
     async def recv(self) -> VideoFrame:
         if self._stopped:
@@ -438,6 +459,8 @@ class SceneVideoTrack(VideoStreamTrack):
         action: str,
     ) -> RefinedFrame | None:
         with self._refine_lock:
+            if self._stopped:
+                return None
             completed = self._completed_results.get(job_key)
             if completed is not None:
                 return completed
@@ -472,6 +495,11 @@ class SceneVideoTrack(VideoStreamTrack):
                     rendered, action, f"refinement failed: {exc}"
                 )
             with self._refine_lock:
+                if self._stopped:
+                    self._pending_job = None
+                    self._worker_active = False
+                    self._worker_job_key = None
+                    return
                 self._completed_results[job_key] = result
                 if len(self._completed_results) > 16:
                     oldest = next(iter(self._completed_results))
@@ -532,4 +560,10 @@ def build_scene_track(
         from .config import get_settings
 
         refiner = HoleRefiner(checkpoint_path=get_settings().dit_checkpoint)
-    return SceneVideoTrack(geometry, queue, refiner=refiner)
+    return SceneVideoTrack(
+        geometry,
+        queue,
+        refiner=refiner,
+        scene_id=scene_id,
+        uploads_dir=uploads_dir,
+    )
