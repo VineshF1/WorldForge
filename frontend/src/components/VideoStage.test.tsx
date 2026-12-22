@@ -194,4 +194,105 @@ describe('VideoStage', () => {
     expect(defaultProps.onReset).toHaveBeenCalledOnce()
     expect(defaultProps.disconnect).toHaveBeenCalledOnce()
   })
+
+  it('labels a generated region when refinement metadata reports filled holes', () => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        frameMetadata={{
+          frame_index: 3,
+          action: 'TURN_RIGHT',
+          generated: {
+            label:
+              'generated (DiT hole refinement; unobserved regions synthesized, not ground truth)',
+            filled: true,
+            reason: 'refined',
+            pixel_fraction: 0.25,
+            latent_fraction: 0.3,
+            detail: null,
+          },
+        }}
+      />,
+    )
+
+    const label = screen.getByTestId('generated-label')
+
+    expect(label).toHaveAttribute('data-state', 'generated')
+    expect(label).toHaveTextContent('Generated region · 25% of view')
+    expect(label).toHaveTextContent('synthesized, not ground truth')
+  })
+
+  it('shows a refinement indicator while holes are pending', () => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        frameMetadata={{
+          frame_index: 4,
+          action: 'TURN_LEFT',
+          generated: {
+            label:
+              'unobserved renderer region (refinement pending; observed geometry shown)',
+            filled: false,
+            reason: 'refining',
+            pixel_fraction: 0.19,
+            latent_fraction: 0.2,
+            detail: null,
+          },
+        }}
+      />,
+    )
+
+    const label = screen.getByTestId('generated-label')
+
+    expect(label).toHaveAttribute('data-state', 'pending')
+    expect(label).toHaveTextContent('Refining unobserved region · 19% of view')
+  })
+
+  it('labels unfilled holes honestly when refinement fails', () => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        frameMetadata={{
+          frame_index: 5,
+          action: 'TURN_RIGHT',
+          generated: {
+            label: 'unobserved renderer region (refinement failed; not filled)',
+            filled: false,
+            reason: 'refinement_failed',
+            pixel_fraction: 0.3,
+            latent_fraction: 0.34,
+            detail: 'refinement failed: boom',
+          },
+        }}
+      />,
+    )
+
+    const label = screen.getByTestId('generated-label')
+
+    expect(label).toHaveAttribute('data-state', 'unfilled')
+    expect(label).toHaveTextContent('Unobserved region not filled · 30% of view')
+    expect(label).toHaveTextContent('refinement failed; not filled')
+  })
+
+  it('hides the generated label for a photographed-only view', () => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        frameMetadata={{
+          frame_index: 0,
+          action: 'NONE',
+          generated: {
+            label: 'no generated region (mask empty; observed geometry preserved)',
+            filled: false,
+            reason: 'mask_empty',
+            pixel_fraction: 0,
+            latent_fraction: 0,
+            detail: null,
+          },
+        }}
+      />,
+    )
+
+    expect(screen.queryByTestId('generated-label')).not.toBeInTheDocument()
+  })
 })

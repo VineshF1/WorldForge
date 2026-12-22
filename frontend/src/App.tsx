@@ -6,6 +6,7 @@ import VideoStage from './components/VideoStage'
 import StageErrorBoundary from './components/StageErrorBoundary'
 import { actionLabel, useKeyboardActions } from './hooks/useKeyboardActions'
 import { useActionChannel } from './hooks/useActionChannel'
+import { useFrameMetadata } from './hooks/useFrameMetadata'
 import { useWebRTC } from './hooks/useWebRTC'
 import { uploadScene } from './services/scenes'
 import type { SceneResponse } from './services/scenes'
@@ -51,6 +52,7 @@ function App() {
     avgLatency,
     sendManualAction,
   } = useActionChannel(dataChannel, seq, lastAction)
+  const frameMetadata = useFrameMetadata(dataChannel)
 
   const [selectedPhoto, setSelectedPhoto] = useState<SelectedPhoto | null>(null)
   const [photoError, setPhotoError] = useState<string | null>(null)
@@ -120,6 +122,7 @@ function App() {
   const handlePhotoUpload = async () => {
     if (!selectedPhoto || isUploadingPhoto) return
 
+    disconnect()
     setIsUploadingPhoto(true)
     setPhotoError(null)
     setScene(null)
@@ -127,6 +130,9 @@ function App() {
     try {
       const result = await uploadScene(selectedPhoto.file)
       setScene(result)
+      // The upload made this the backend's active scene; enter the WebRTC
+      // walkthrough right away. Three.js stays the fallback if it fails.
+      void connect()
     } catch (error) {
       setPhotoError(
         error instanceof Error
@@ -171,6 +177,7 @@ function App() {
             disconnect={disconnect}
             onReset={handleReset}
             sceneId={scene?.scene_id ?? null}
+            frameMetadata={frameMetadata}
           />
         </StageErrorBoundary>
 

@@ -1,18 +1,34 @@
-"""Photo upload and scene endpoints: validate, store locally, never log."""
+"""Photo upload and scene endpoints: validate, prepare, store, activate, never log.
 
+``POST /api/scenes`` is the one-flow entry point: multipart validation, local
+storage, depth/normals inference, layered mesh scene build, then the active
+scene pointer used by the WebRTC renderer. ``DELETE /api/scenes/{scene_id}``
+removes an uploaded scene on reset; a peer disconnect that started a scene
+session removes its temp upload as well. Photo bytes, filenames and paths are
+never logged or included in error details.
+"""
+
+import asyncio
 import json
+import threading
 import uuid
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
-from backend.app.active_scene import SCENE_ID_PATTERN, set_active_scene
+from backend.app.active_scene import (
+    SCENE_ID_PATTERN,
+    clear_active_scene,
+    get_active_scene_id,
+    set_active_scene,
+)
 from backend.app.config import get_settings
+from backend.app.scene_storage import delete_scene_uploads, scene_upload_dir
 from reconstruction.scene import horizontal_fov_from_exif
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
@@ -111,6 +127,37 @@ def get_uploads_dir() -> Path:
     return get_settings().uploads_dir
 
 
+_DEPTH_MODEL: object | None = None
+_DEPTH_MODEL_LOCK = threading.Lock()
+_PREPARE_LOCK = threading.Lock()
+
+
+def _load_depth_model() -> object:
+    """Load the depth model lazily so base backend installs stay torch-free."""
+    from reconstruction import depth as depth_module
+
+    return depth_module.load_model(depth_module.MODEL_ID, device="cpu")
+
+
+def _get_depth_model() -> object:
+    global _DEPTH_MODEL
+    with _DEPTH_MODEL_LOCK:
+        if _DEPTH_MODEL is None:
+            _DEPTH_MODEL = _load_depth_model()
+        return _DEPTH_MODEL
+
+
+def _prepare_scene(scene_dir: Path) -> dict[str, object]:
+    """Run depth/normals inference, then build the scene beside the photo."""
+    from reconstruction import depth as depth_module
+    from reconstruction import scene as scene_module
+
+    # One upload at a time: the depth model and scene build are CPU-heavy.
+    with _PREPARE_LOCK:
+        depth_module.run(scene_dir, model=_get_depth_model())
+        return scene_module.build_scene(scene_dir)
+
+
 router = APIRouter()
 
 
@@ -119,15 +166,75 @@ async def create_scene(
     photo: Annotated[UploadFile, File()],
     uploads_dir: Annotated[Path, Depends(get_uploads_dir)],
 ) -> SceneResponse:
+    """Validate, store, prepare and activate one uploaded photo.
+
+    Flow: read/validate the multipart photo, store the source under
+    ``uploads_dir/<scene_id>/``, run depth/normals inference, build the layered
+    mesh scene, then point the renderer's active scene at ``scene_id``. The
+    WebRTC video track and the ``actions`` DataChannel then drive that scene.
+
+    The response shape is the frozen upload contract:
+    ``{"scene_id", "width", "height", "warnings"}``. If depth or the scene
+    build fails, the new upload directory is removed and ``503`` is returned
+    with a generic detail; no photo data, filename, path or scene id is logged.
+    """
     data = await photo.read(MAX_UPLOAD_BYTES + 1)
     extension, width, height, warnings = _read_photo(data)
     scene_id = _store_photo(data, extension, uploads_dir)
+    scene_dir = uploads_dir / scene_id
+    try:
+        await asyncio.to_thread(_prepare_scene, scene_dir)
+    except ImportError as exc:
+        delete_scene_uploads(scene_id, uploads_dir)
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Scene preparation is unavailable: depth model dependencies "
+                "are not installed on this server."
+            ),
+        ) from exc
+    except Exception as exc:
+        delete_scene_uploads(scene_id, uploads_dir)
+        raise HTTPException(
+            status_code=503,
+            detail="Scene could not be prepared from this photo; try again.",
+        ) from exc
+    set_active_scene(scene_id)
     return SceneResponse(
         scene_id=scene_id,
         width=width,
         height=height,
         warnings=warnings,
     )
+
+
+@router.delete("/api/scenes/{scene_id}", status_code=204)
+def delete_scene(
+    scene_id: str,
+    uploads_dir: Annotated[Path, Depends(get_uploads_dir)],
+) -> Response:
+    """Stop scene sessions, remove the upload and its artifacts, clear active.
+
+    The scene id is validated and the target is resolved inside
+    ``uploads_dir`` before anything is removed, so reset cleanup can never
+    touch a path outside the gitignored uploads folder.
+    """
+    target = scene_upload_dir(scene_id, uploads_dir)
+    if target is None:
+        raise HTTPException(status_code=400, detail="Invalid scene id.")
+    if not target.is_dir():
+        raise HTTPException(status_code=404, detail="Scene not found.")
+    from backend.app.signaling import stop_scene_tracks
+
+    stop_scene_tracks(scene_id)
+    if get_active_scene_id() == scene_id:
+        clear_active_scene()
+    delete_scene_uploads(scene_id, uploads_dir)
+    if target.exists():
+        raise HTTPException(
+            status_code=500, detail="Scene upload could not be removed."
+        )
+    return Response(status_code=204)
 
 
 def _scene_root(scene_id: str, uploads_dir: Path) -> Path:

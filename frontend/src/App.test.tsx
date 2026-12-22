@@ -1,17 +1,33 @@
 ﻿
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import App from './App'
 
-const { mockDataChannel, mockUploadScene } = vi.hoisted(() => ({
-  mockDataChannel: {
-    readyState: 'open',
-    send: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  },
-  mockUploadScene: vi.fn(),
-}))
+const { mockDataChannel, mockUploadScene, mockConnect, mockDisconnect } =
+  vi.hoisted(() => {
+    const listeners = new Map<string, Set<EventListener>>()
+
+    return {
+      mockDataChannel: {
+        readyState: 'open',
+        send: vi.fn(),
+        addEventListener: vi.fn((type: string, listener: EventListener) => {
+          const handlers = listeners.get(type) ?? new Set<EventListener>()
+          handlers.add(listener)
+          listeners.set(type, handlers)
+        }),
+        removeEventListener: vi.fn((type: string, listener: EventListener) => {
+          listeners.get(type)?.delete(listener)
+        }),
+        emit(type: string, event: Event) {
+          listeners.get(type)?.forEach((listener) => listener(event))
+        },
+      },
+      mockUploadScene: vi.fn(),
+      mockConnect: vi.fn(),
+      mockDisconnect: vi.fn(),
+    }
+  })
 
 vi.mock('./services/scenes', () => ({
   uploadScene: mockUploadScene,
@@ -23,8 +39,8 @@ vi.mock('./hooks/useWebRTC', () => ({
     stream: null,
     latency: null,
     error: null,
-    disconnect: vi.fn(),
-    connect: vi.fn(),
+    disconnect: mockDisconnect,
+    connect: mockConnect,
     dataChannel: mockDataChannel,
   }),
 }))
@@ -439,6 +455,88 @@ describe('Photo upload form', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Failed to fetch',
     )
+  })
+
+  it('connects to the walkthrough stream after a successful upload', async () => {
+    mockUploadScene.mockResolvedValue({
+      scene_id: 'scene-auto-connect',
+      width: 1920,
+      height: 1080,
+      warnings: [],
+    })
+
+    render(<App />)
+
+    await selectValidPhoto()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+
+    expect(
+      await screen.findByText('Scene ID: scene-auto-connect'),
+    ).toBeInTheDocument()
+
+    expect(mockDisconnect).toHaveBeenCalled()
+    expect(mockConnect).toHaveBeenCalledOnce()
+  })
+
+  it('does not connect to the walkthrough when the upload fails', async () => {
+    mockUploadScene.mockRejectedValue(
+      new Error('Photo is too small for reconstruction.'),
+    )
+
+    render(<App />)
+
+    await selectValidPhoto()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Photo is too small for reconstruction.',
+    )
+    expect(mockConnect).not.toHaveBeenCalled()
+  })
+
+  it('shows the generated-region label from stream frame metadata', async () => {
+    mockUploadScene.mockResolvedValue({
+      scene_id: 'scene-metadata',
+      width: 1920,
+      height: 1080,
+      warnings: [],
+    })
+
+    render(<App />)
+
+    await selectValidPhoto()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+
+    await screen.findByText('Scene ID: scene-metadata')
+
+    act(() => {
+      mockDataChannel.emit(
+        'message',
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'frame',
+            frame_index: 9,
+            action: 'TURN_RIGHT',
+            generated: {
+              label:
+                'generated (DiT hole refinement; unobserved regions synthesized, not ground truth)',
+              filled: true,
+              reason: 'refined',
+              pixel_fraction: 0.25,
+              latent_fraction: 0.3,
+              detail: null,
+            },
+          }),
+        }),
+      )
+    })
+
+    expect(
+      screen.getByTestId('generated-label'),
+    ).toHaveTextContent('Generated region · 25% of view')
   })
 
   it('uses the fallback message for an unexpected upload failure', async () => {

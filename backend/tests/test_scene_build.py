@@ -378,7 +378,9 @@ def test_explicit_fov_overrides_exif(tmp_path):
     )
 
 
-def test_upload_then_build_carries_exif_fov_into_descriptor(client, uploads_dir):
+def test_upload_then_descriptor_carries_exif_fov(
+    client, uploads_dir, fake_depth_model
+):
     image = Image.new("RGB", (1024, 768), (100, 120, 140))
     metadata = Image.Exif()
     metadata[37386] = 4.25
@@ -392,19 +394,36 @@ def test_upload_then_build_carries_exif_fov_into_descriptor(client, uploads_dir)
     )
     assert response.status_code == 200
     assert response.json()["warnings"] == []
+    assert fake_depth_model.calls == [(1024, 768)]
 
-    scene_dir = uploads_dir / response.json()["scene_id"]
-    rows, columns = np.mgrid[0:72, 0:96]
-    depth = (
-        (columns / 95) * 0.6 + (rows / 71) * 0.4
-    ).astype(np.float32)
-    np.save(scene_dir / "depth.npy", depth)
-    descriptor = build_scene(
-        scene_dir, grid_long_side=16, texture_long_side=32, layers=3
-    )
+    scene_id = response.json()["scene_id"]
+    scene_dir = uploads_dir / scene_id
+    descriptor = client.get(f"/api/scenes/{scene_id}/scene").json()
 
     expected = math.degrees(2.0 * math.atan(36.0 / (2.0 * 26.0)))
+    assert descriptor["ready"] is True
     assert descriptor["camera"]["fov_degrees"] == pytest.approx(expected)
+    assert (scene_dir / "depth.npy").is_file()
+    assert (scene_dir / "normals.png").is_file()
+
+
+def test_upload_without_usable_exif_descriptor_keeps_65_degrees(
+    client, fake_depth_model
+):
+    image = Image.new("RGB", (1024, 768), (100, 120, 140))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+
+    response = client.post(
+        "/api/scenes",
+        files={"photo": ("room.png", buffer.getvalue(), "image/png")},
+    )
+    assert response.status_code == 200
+    assert "FOV assumed" in response.json()["warnings"][0]
+
+    scene_id = response.json()["scene_id"]
+    descriptor = client.get(f"/api/scenes/{scene_id}/scene").json()
+    assert descriptor["camera"]["fov_degrees"] == pytest.approx(65.0)
 
 
 def test_scene_route_does_not_log_ids_or_paths(client, uploads_dir, caplog):

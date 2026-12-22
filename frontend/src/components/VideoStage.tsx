@@ -3,6 +3,8 @@ import { lazy, Suspense, useEffect, useRef } from 'react'
 import { useCanvasRenderer } from '../hooks/useCanvasRenderer'
 import { useVideoFps } from '../hooks/useVideoFps'
 import type { ConnectionStatus } from '../hooks/useWebRTC'
+import { describeGeneratedRegion } from '../services/frames'
+import type { FrameMetadata } from '../services/frames'
 import StatsOverlay from './StatsOverlay'
 
 const SceneViewer = lazy(() => import('./SceneViewer'))
@@ -17,6 +19,7 @@ interface VideoStageProps {
   disconnect: () => void
   onReset: () => void
   sceneId?: string | null
+  frameMetadata?: FrameMetadata | null
 }
 
 function VideoStage({
@@ -29,6 +32,7 @@ function VideoStage({
   disconnect,
   onReset,
   sceneId,
+  frameMetadata = null,
 }: VideoStageProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -71,6 +75,7 @@ function VideoStage({
   }
 
   const waiting = connectionStatus !== 'connected' || !stream
+  const generatedNotice = describeGeneratedRegion(frameMetadata)
 
   return (
     <section className="stage" aria-label="World simulation canvas">
@@ -127,6 +132,22 @@ function VideoStage({
           <p className="stage-error" role="alert">
             Connection error: {error}
           </p>
+        )}
+
+        {generatedNotice && (
+          <div
+            className="generated-label"
+            data-testid="generated-label"
+            data-state={generatedNotice.state}
+            role="status"
+          >
+            <span className="generated-label-title">
+              {generatedNotice.title}
+            </span>
+            <span className="generated-label-detail">
+              {generatedNotice.detail}
+            </span>
+          </div>
         )}
 
         <button

@@ -10,12 +10,42 @@ from aiortc.exceptions import InvalidStateError
 from pydantic import BaseModel
 
 from .actions import ActionQueue
-from .active_scene import get_active_scene_id
+from .active_scene import clear_active_scene, get_active_scene_id
 from .config import get_settings
 from .render import SceneVideoTrack, build_scene_track
+from .scene_storage import delete_scene_uploads
 from .tracks import DummyVideoTrack
 
 _peer_connections: set[RTCPeerConnection] = set()
+_scene_tracks: set[SceneVideoTrack] = set()
+
+
+def _release_track(
+    track: VideoStreamTrack | None, *, cleanup_session: bool
+) -> None:
+    """Stop a peer's track; clean up its scene session when one was running."""
+    if track is None:
+        return
+    track.stop()
+    if not isinstance(track, SceneVideoTrack):
+        return
+    _scene_tracks.discard(track)
+    if not cleanup_session or track.scene_id is None:
+        return
+    # Another peer may still be watching the same uploaded scene.
+    if any(other.scene_id == track.scene_id for other in _scene_tracks):
+        return
+    if get_active_scene_id() == track.scene_id:
+        clear_active_scene()
+    if track.uploads_dir is not None:
+        delete_scene_uploads(track.scene_id, track.uploads_dir)
+
+
+def stop_scene_tracks(scene_id: str) -> None:
+    """Stop registered renderer tracks for a scene before its upload is deleted."""
+    matching = [track for track in _scene_tracks if track.scene_id == scene_id]
+    for track in matching:
+        _release_track(track, cleanup_session=False)
 
 
 class OfferRequest(BaseModel):
@@ -123,13 +153,21 @@ async def handle_offer(request: OfferRequest) -> dict[str, str]:
     pc = RTCPeerConnection()
     queue = ActionQueue()
     track = video_track_for(request.sdp, queue)
+    if isinstance(track, SceneVideoTrack):
+        _scene_tracks.add(track)
     _peer_connections.add(pc)
+    session_started = False
 
     @pc.on("connectionstatechange")
     async def on_connectionstatechange() -> None:
+        nonlocal session_started
+        if pc.connectionState == "connected":
+            session_started = True
         if pc.connectionState in {"failed", "closed", "disconnected"}:
-            if track is not None:
-                track.stop()
+            rendered = isinstance(track, SceneVideoTrack) and track.frames_sent > 0
+            _release_track(
+                track, cleanup_session=session_started or rendered
+            )
             _peer_connections.discard(pc)
             if pc.connectionState != "closed":
                 await pc.close()
@@ -163,8 +201,7 @@ async def handle_offer(request: OfferRequest) -> dict[str, str]:
         negotiated = True
     finally:
         if not negotiated:
-            if track is not None:
-                track.stop()
+            _release_track(track, cleanup_session=False)
             _peer_connections.discard(pc)
             await pc.close()
 
@@ -177,3 +214,5 @@ async def close_all_peer_connections() -> None:
     await asyncio.gather(
         *(pc.close() for pc in connections), return_exceptions=True
     )
+    for track in list(_scene_tracks):
+        _release_track(track, cleanup_session=False)
