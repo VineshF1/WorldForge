@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   getSceneAssetUrl,
   getSceneDescriptor,
+  deleteScene,
   uploadScene,
 } from './scenes'
 
@@ -64,6 +65,45 @@ describe('scenes service', () => {
     await expect(uploadScene(photo)).rejects.toThrow(
       'Photo could not be decoded.',
     )
+  })
+
+  it('deletes a scene and treats a missing scene as already cleaned up', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, status: 204 })
+      .mockResolvedValueOnce({ ok: false, status: 404 })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(deleteScene('scene/123')).resolves.toBeUndefined()
+    await expect(deleteScene('scene-404')).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'http://127.0.0.1:8000/api/scenes/scene%2F123',
+      { method: 'DELETE' },
+    )
+  })
+
+  it('reports non-404 cleanup failures', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: vi.fn().mockResolvedValue({ detail: 'Cleanup unavailable.' }),
+    }))
+
+    await expect(deleteScene('scene-123')).rejects.toThrow('Cleanup unavailable.')
+  })
+
+  it('coalesces concurrent deletes for the same scene', async () => {
+    let finishDelete!: () => void
+    const fetchMock = vi.fn().mockReturnValue(new Promise((resolve) => {
+      finishDelete = () => resolve({ ok: true, status: 204 })
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const first = deleteScene('scene-shared')
+    const second = deleteScene('scene-shared')
+    expect(fetchMock).toHaveBeenCalledOnce()
+    finishDelete()
+    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined])
   })
 
   it('uses a fallback when the error response is not JSON', async () => {

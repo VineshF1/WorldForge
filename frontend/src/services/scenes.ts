@@ -58,6 +58,8 @@ export interface SceneDescriptor {
 
 export type SceneAsset = 'scene.gltf' | 'mesh.bin' | 'texture.png'
 
+const sceneDeletes = new Map<string, Promise<void>>()
+
 function getSceneBaseUrl(sceneId: string) {
   return `${BACKEND_URL}/api/scenes/${encodeURIComponent(sceneId)}/scene`
 }
@@ -114,4 +116,32 @@ export async function uploadScene(photo: File): Promise<SceneResponse> {
   }
 
   return (await response.json()) as SceneResponse
+}
+
+export async function deleteScene(sceneId: string): Promise<void> {
+  const existing = sceneDeletes.get(sceneId)
+  if (existing) return existing
+
+  const deletion = performSceneDelete(sceneId).finally(() => {
+    sceneDeletes.delete(sceneId)
+  })
+  sceneDeletes.set(sceneId, deletion)
+  return deletion
+}
+
+async function performSceneDelete(sceneId: string): Promise<void> {
+  const response = await fetch(`${BACKEND_URL}/api/scenes/${encodeURIComponent(sceneId)}`, {
+    method: 'DELETE',
+  })
+
+  if (response.ok || response.status === 404) return
+
+  let detail = `Scene cleanup failed (${response.status})`
+  try {
+    const body: { detail?: string } = await response.json()
+    if (body.detail) detail = body.detail
+  } catch {
+    // Preserve the status fallback for non-JSON responses.
+  }
+  throw new Error(detail)
 }
