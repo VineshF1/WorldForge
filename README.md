@@ -2,7 +2,11 @@
 
 > Upload one room photo, walk through a reconstructed 3D scene, and let an action-conditioned DiT refine the regions the photo never saw. The renderer guarantees camera control; a generative model handles disoccluded holes, not the whole world.
 
-WorldForge is an action-conditioned world model project. Keyboard input from a React canvas travels over WebRTC to a Python backend, which renders the scene, follows the player's actions, and returns frames plus frame metadata. Week 1 built the action-labelled dataset, SD VAE latents, dummy stream, and `actions` DataChannel. Week 2 adds two components behind the same loop:
+## What is WorldForge?
+
+WorldForge explores interactive, action-conditioned world simulation in the browser. Keyboard input from a React canvas travels over WebRTC to a Python backend, which follows the player's actions and streams frames plus frame metadata back. The problem it addresses is the gap between generative video and interactive environments: standard video models are not driven frame-by-frame by actions, and 3D engines require hand-built scenes. WorldForge keeps geometry and generation separate: the renderer guarantees camera control and object permanence, while an action-conditioned Diffusion Transformer learns to predict next latents and refine the regions a photo never saw.
+
+Week 1 built the action-labelled dataset, SD VAE latents, dummy stream, and `actions` DataChannel. Week 2 adds two components behind the same loop:
 
 - **Reconstruction branch** — a photo upload runs CPU monocular depth/normals inference and builds a layered 3D scene; camera motion is deterministic geometry in the CPU splat renderer.
 - **Action-conditioned DiT** — a small pure-PyTorch Diffusion Transformer (7,395,344 parameters) refines only unobserved/hole pixels using previous latents and the canonical action index. Synthesized pixels are labelled generated, not ground truth.
@@ -16,7 +20,8 @@ Status: code, data, and integration are complete for the Week 2 scope and ready 
 - **Action-conditioned hole refinement** — missing/unobserved pixels form a hole mask; the DiT predicts a refined latent, composites only hole pixels, and preserves observed pixels verbatim. Frame metadata carries `generated` (`filled`, `reason`, `pixel_fraction`) and the UI labels pending/generated/unavailable regions.
 - **Week 2 HM3D data** — 30 local episodes (`ep_1001`–`ep_1030`, 1,800 frames at 128×128, 10 FPS) across 10 HM3D minival scenes: 7 train scenes / 21 episodes, 3 held-out scenes / 9 episodes, plus 600 depth maps for 10 episodes. Frames, depth, and latents stay gitignored; the committed Week 1 manifest is unchanged.
 - **Frozen contracts preserved** — action enum, latent schema, manifest schema, upload response shape, and WebRTC message shapes are unchanged from Week 1.
-- **Verified WebRTC loop** — action acknowledgement median `1.63–2.20 ms` on the RTX 4060 host (under the 15 ms target); `refine_ms=157.786` and turn-to-refined `1.016 s` for the first turn with the trained checkpoint; renderer defaults remain 512×512 at 10 FPS.
+- **Verified WebRTC loop** — action acknowledgement median meets the 15 ms target on all tested hosts, and the browser stream, refinement latency, and held-out evaluation are measured in [Evaluation and results](#evaluation-and-results); renderer defaults remain 512×512 at 10 FPS.
+- **Optional and experimental components** — photo upload needs `requirements/reconstruction.txt` and the depth-model cache; DiT hole refinement needs `requirements/model.txt` plus a local checkpoint (`WORLDFORGE_DIT_CHECKPOINT`) and uses CUDA when available (depth inference and the renderer stay CPU). Without the model, the backend streams observed geometry labelled `model unavailable`. `models.dit.eval_hm3d` is a one-off evaluation script outside the default runtime and CI.
 
 ## Architecture
 
@@ -38,17 +43,42 @@ flowchart LR
 
 The DiT does not generate the world alone. Camera motion is geometry in `backend/app/render.py`; the DiT refines unobserved regions and returns generated labels. API details are in [`docs/week2/API.md`](docs/week2/API.md), model details in [`docs/models/DIT.md`](docs/models/DIT.md), and dataset facts in [`docs/dataset/HM3D_STATS.md`](docs/dataset/HM3D_STATS.md).
 
+### Model architecture and workflow
+
+1. **Action input** — the React canvas maps W/A/S/D and arrow keys to the canonical action enum (`MOVE_FORWARD`, `MOVE_BACKWARD`, `TURN_LEFT`, `TURN_RIGHT`, `RESET`, plus `PICK_OBJECT` on `E` and `STOP` on `Esc`) and sends sequence-numbered messages over the `actions` DataChannel. `ActionQueue` rejects duplicates and out-of-order sequences, keeps the latest camera move as replaceable state, returns an acknowledgement with latency, and lets `RESET` outrank queued input.
+2. **Scene reconstruction (optional)** — `POST /api/scenes` validates one JPEG/PNG, runs `Depth-Anything-V2-Small-hf` on CPU for depth and derived normals, and builds a layered mesh scene (`scene.gltf`, `mesh.bin`, `texture.png`, `scene.json`) beside the source under gitignored `backend/uploads/`.
+3. **Camera and render** — `CameraPose` applies the frozen contract steps (`0.25 m` per move, `30°` per turn, `RESET` to the shot pose), and `SceneGeometry.render` (NumPy CPU splat renderer) draws `512×512` frames at `10 FPS`. Camera motion is geometry, not generation.
+4. **Latent / VAE role** — the frozen SD VAE (`stabilityai/sd-vae-ft-mse`) encodes `128×128` frames into `4×16×16` latents scaled by `latent_scale=0.18215`. The same VAE is the latent codec for dataset encoding, DiT training/evaluation, and live refinement.
+5. **DiT hole refinement (optional)** — unobserved pixels (disocclusion holes and renderer background) form a boolean hole mask that is max-pooled onto the `16×16` latent grid. The live adapter downsamples the `512×512` render to `128×128`, encodes it with the VAE, builds the `N=4` context window from the current observed latent, and calls `refine_latents` with the canonical action index. The DiT runs deterministic DDIM masked refinement (8 steps, seed 42 by default), decodes the result, and composites only hole pixels back into the observed frame.
+6. **Metadata and streaming** — `SceneVideoTrack` streams the scene over aiortc (or `DummyVideoTrack` at `640×480` when no scene is active). Frame metadata carries the `generated` object (`filled`, `reason`, `pixel_fraction`, `label`) so the UI shows pending/generated/unavailable regions and never labels observed geometry as generated.
+7. **Evaluation (optional)** — `models.dit.eval_hm3d` scores held-out HM3D latents, and `scripts/check_actions.py` measures action acknowledgement and action-to-frame latency over the real WebRTC transport.
+
+## Dataset and data pipeline
+
+Week 1 committed data: `dataset/manifest.json` indexes AI2-THOR `FloorPlan_Train1_1` episodes `ep_0001` and `ep_0002` (120 frames total). Each episode has contiguous 6-digit `128×128` RGB PNGs at `10 FPS` under `dataset/raw/<episode>/frames/` plus an aligned `actions.json` (one canonical action per frame; `actions[0]` is `RESET`). `python -m models.vae.encode_dataset --manifest dataset/manifest.json --root dataset/raw --out dataset/processed/latents` batch-encodes frames with the frozen SD VAE into `.npz` files holding `latents` (`float32 [T, 4, 16, 16]` at `128×128`), `actions` (`int64 [T]`), `frame_indices`, `latent_scale`, `vae_model`, and `source_episode`. `training/dataset.py` slices these into context-window samples: `N=4` latent frames plus the action at `t+1` predict the target latent at `t+1`.
+
+Week 2 HM3D data stays local and gitignored: 30 episodes `ep_1001`–`ep_1030` recorded from `habitat/hm3d-minival` across 10 scenes — 7 train scenes / 21 episodes (`ep_1001`–`ep_1021`, 1,176 context windows) and 3 held-out val scenes / 9 episodes (`ep_1022`–`ep_1030`, 504 windows) — 1,800 frames total at `128×128`, `10 FPS`, 60 frames per episode, plus 600 `float32` depth maps for 10 episodes (`record_hm3d.py --save-depth`). Recordings live under `dataset/raw/hm3d/` with manifest `dataset/raw/hm3d/manifest.json`; the split is `dataset/metadata/hm3d_split.json`; latents go to `dataset/processed/latents/ep_10XX.npz`. `PICK_OBJECT` has 0 HM3D navigation labels; `MOVE_BACKWARD` is a real backward step. The committed Week 1 manifest is unchanged.
+
+```bash
+python -m dataset.validate --manifest dataset/manifest.json --root dataset/raw
+python -m dataset.validate --manifest dataset/raw/hm3d/manifest.json --root dataset/raw/hm3d
+```
+
+Episode layout, recorder, and validator commands: [`dataset/README.md`](dataset/README.md); action histogram and HM3D facts: [`docs/dataset/HM3D_STATS.md`](docs/dataset/HM3D_STATS.md).
+
 ## Tech stack
 
 | Layer | Stack |
 |---|---|
-| Backend | Python, FastAPI, uvicorn, aiortc WebRTC, NumPy splat renderer |
+| Backend | Python 3.11+, FastAPI, uvicorn, NumPy splat renderer |
 | Frontend | React, TypeScript, Vite, Canvas renderer, Three.js no-stream fallback |
+| Communication | WebRTC via aiortc and browser `RTCPeerConnection`, `actions` DataChannel, HTTP JSON API |
 | Reconstruction | `depth-anything/Depth-Anything-V2-Small-hf` via PyTorch/transformers on CPU, layered scene builder |
 | DiT | Pure PyTorch `ActionConditionedDiT` (DDPM epsilon objective, DDIM masked refinement) |
 | VAE | `stabilityai/sd-vae-ft-mse` latents (`4×16×16` at 128×128) |
 | Data | Habitat-Sim 0.3.3 + Habitat-Lab 0.3.320260507 / HM3D minival (Week 2); AI2-THOR 5.0.0 (Week 1) |
-| Checks | pytest, ruff, vitest, tsc, `scripts/check_week1.py`, `scripts/check_actions.py` |
+| Testing and CI | pytest, pytest-asyncio, ruff, vitest, `tsc`, GitHub Actions (`.github/workflows/ci.yml`) |
+| Checks and scripts | `scripts/check_week1.py`, `scripts/check_actions.py`, `scripts/check_signaling.py`, `scripts/check_stream.py` |
 
 ## Technical decisions log
 
@@ -71,15 +101,25 @@ reconstruction/   CPU depth/normals inference, layered scene builder, depth benc
 training/         Context-window dataset loader and tests
 scripts/          Week 1 regression, action latency, signaling, stream, and environment checks
 docs/             Decisions, dataset card/stats, model cards, Week 1 and Week 2 reports
+evaluation/       Empty package placeholder (no evaluation code yet; tooling lives under models/ and scripts/)
 requirements/     Base, data, model, reconstruction, and dev Python dependencies
 .github/          CI workflow
 ```
 
 ## Run it
 
-### Base backend and frontend
+### Prerequisites
 
-Python 3.11 or newer works for the backend: CI runs 3.11 and local development has been verified on 3.13. The dashboard needs Node.js 20.19+ or 22.12+.
+- Python 3.11 or newer for the backend (CI runs 3.11; local development has been verified on 3.13).
+- Node.js 20.19+ or 22.12+ for the Vite dashboard.
+- Optional: an NVIDIA GPU with a CUDA-enabled PyTorch build for DiT hole refinement; depth inference and the renderer run on CPU.
+
+```bash
+git clone https://github.com/VineshF1/WorldForge.git
+cd WorldForge
+```
+
+### Base backend and frontend
 
 ```bash
 python -m venv .venv
@@ -110,6 +150,18 @@ npm run dev
 ```
 
 Open `http://localhost:5173`. The backend answers `http://127.0.0.1:8000/health` and `http://127.0.0.1:8000/api/config`. Upload one JPEG/PNG room photo from the UI; it builds the scene and connects the stream without pressing Reset.
+
+### API endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/health` | service status |
+| `GET` | `/api/config` | signaling URL, stream FPS, frame size |
+| `POST` | `/api/scenes` | multipart `photo` upload; returns `scene_id`, `width`, `height`, `warnings` |
+| `DELETE` | `/api/scenes/{scene_id}` | remove an upload; clears it if active |
+| `GET` | `/api/scenes/{scene_id}/scene` | built scene descriptor |
+| `GET` | `/api/scenes/{scene_id}/scene/{asset}` | whitelisted asset (`scene.gltf`, `mesh.bin`, `texture.png`) |
+| `POST` | `/offer` | WebRTC SDP offer to answer |
 
 ### Optional GPU / DiT refinement setup
 
@@ -152,12 +204,34 @@ python scripts/check_actions.py --video    # same loop through the active scene 
 Verified on the Day 14 merged tree (2026-12-23):
 
 - CPU laptop: `python -m pytest -q` → `277 passed, 2 skipped`; `ruff check backend reconstruction models scripts dataset training` → `All checks passed!`; frontend `12` test files / `123` tests passed, `tsc --noEmit` exit 0, build succeeded; `scripts.check_week1 --full` → `14 passed, 0 failed`.
-- RTX 4060 host: `python -m pytest backend/tests models/dit/tests models/vae/tests training/tests -q` → `198 passed, 2 skipped`; `check_actions.py` ack p50 `2.20 ms` / p95 `3.12 ms` / max `3.53 ms` (100/100 accepted); `check_actions.py --video` ack p50 `1.63 ms` / p95 `2.64 ms` / max `5.48 ms`, scene stream `512×512` at `10.0 FPS`.
-- DiT training on the RTX 4060: 5,000 steps on 21 HM3D train episodes (1,176 windows), `0.0415 s/step`, final loss `0.206320`, checkpoint `88,881,074 bytes` (local, gitignored), reload on `cuda:0`.
-- Renderer benchmark on the RTX 4060 host CPU: `512×512 = 21.47 ms/frame`, `768×768 = 34.05 ms/frame`, `1024×1024 = 59.07 ms/frame`; default stays `512×512`.
-- Mid-review captures: local CPU aiortc direction probe measured `+323 px` for `TURN_LEFT` and `−324 px` for `TURN_RIGHT` (each repeated identically); RTX 4060 browser capture recorded a 40-frame walkthrough over `6,396.2 ms` (63 new stream frames), `resetClicks=0`, generated labels for 37 captures and pending for 3. Captures stay local/gitignored.
+- RTX 4060 host: `python -m pytest backend/tests models/dit/tests models/vae/tests training/tests -q` → `198 passed, 2 skipped`; `ruff check backend reconstruction models scripts` → `All checks passed!`; `models/dit/tests/test_checkpoint.py` → `4 passed in 6.38s`.
+- CI (`.github/workflows/ci.yml`) runs `ruff check backend`, `python -m pytest backend -q`, `scripts.check_week1 --layout`, and frontend `npm ci` / `npm run build` / `npm test -- --run`; model, dataset, and evaluation suites are run locally.
 
-Full outputs, held-out DiT evaluation, purpose and limits of each number, and the not-measured list are in [`docs/week2/REPORT.md`](docs/week2/REPORT.md).
+Measured latency, FPS, training, and held-out evaluation results are in [Evaluation and results](#evaluation-and-results). Full command outputs, hardware details, and the not-measured list are in [`docs/week2/REPORT.md`](docs/week2/REPORT.md).
+
+## Evaluation and results
+
+All numbers below were measured on the Week 2 tree (2026-12-23) and recorded with commands, outputs, and caveats in [`docs/week2/REPORT.md`](docs/week2/REPORT.md). They are host-specific measurements, not a benchmark promise.
+
+| Area | Hardware / path | Measured result |
+|---|---|---|
+| Action acknowledgement latency (target < 15 ms) | RTX 4060, `check_actions.py` (100 actions) | plain run `p50 2.20 ms`, `p95 3.12 ms`, `max 3.53 ms`; with `--video`: `p50 1.63 ms`, `p95 2.64 ms`, `max 5.48 ms`; 100/100 accepted |
+| Action acknowledgement latency | Validation host (RTX 3050, CPU checkpoint) | `p50 14.51 ms`, `p95 40.14 ms`, `max 41.49 ms` (p95 exceeds the 15 ms target) |
+| Action acknowledgement latency | CPU laptop, smoke checkpoint | `p50 2.1–2.7 ms` |
+| Action → frame metadata | RTX 4060, `check_actions.py --video` | `p50 99.6 ms`, `p95 109.9 ms` (includes the 10 FPS frame wait) |
+| Action → frame metadata | Validation host / CPU laptop | `p50 119.2 ms`, `p95 122.1 ms` / `p50 144.8 ms`, `p95 164.4 ms` |
+| Live browser stream | Real Chrome (headless 159, 1280×900), validation host | overlay `8–11 FPS`, `2–26 ms` latency, connected; frames advanced `2,655 → 10,534`; keypress → first changed canvas frame median `181 ms` (A 179.1, D 161.1, A 189.1, D 147.1, W 183.3, S 351.1 ms) |
+| Hole refinement | RTX 4060, trained checkpoint | `refine_ms=157.786`, turn→pending `0.138 s`, turn→refined `1.016 s` (dedicated `TURN_RIGHT` probe); headless-Chrome `TURN_LEFT` showed `Generated region · 48% of view` at yaw +30° (`refine_ms=134.509`) |
+| Hole refinement | CPU laptop, smoke checkpoint | `refine_ms=665.173`, turn→refined `8.329 s` |
+| Renderer (CPU NumPy splat) | RTX 4060 host CPU | `512×512 21.47 ms`, `768×768 34.05 ms`, `1024×1024 59.07 ms` per frame |
+| Renderer (CPU NumPy splat) | CPU laptop | `512×512 30.1 ms`, `768×768 60.2 ms`, `1024×1024 99.3 ms` per frame |
+| DiT training | RTX 4060 CUDA | 5,000 steps on 21 train episodes / 1,176 windows, 7,395,344 parameters, `0.0415 s/step`, final loss `0.206320`, checkpoint `88,881,074 bytes` (local, gitignored) |
+| Held-out HM3D evaluation | CPU, `models.dit.eval_hm3d` (`val`, 9 episodes / 504 windows, 8 DDIM steps, 9 samples) | diffusion MSE `0.929842 ± 0.016616`; masked hole refinement PSNR `11.17 dB` / SSIM `0.2215` vs VAE-decoded target, PSNR `11.14 dB` / SSIM `0.2161` vs raw HM3D frame (20-step CPU checkpoint, not converged) |
+| Turn direction and determinism | Local CPU aiortc probe + real Chrome | `TURN_LEFT` shifts content `+323 px`, `TURN_RIGHT` `−324 px`, first and repeat identical; real-Chrome round-trip object centroid within `0.7 px`, repeated left views within `0.2 px` |
+| Object permanence round trip | Real Chrome, validation host | `W` kept the blue object visible during a 4% pending refinement (centroid `271.90, 262.68` vs before `271.05, 262.19`); `S` returned within `0.4 px` |
+| 30-frame run and generated labels | RTX 4060 headless Chrome capture | 40 canvas PNG frames over `6,396.2 ms` (63 new stream frames), generated labels on 37 captures and pending on 3; first turn `Generated region · 48% of view`, second (yaw +60°) `100%` |
+
+**Not measured** (full list in REPORT §10 and [`docs/models/DIT.md`](docs/models/DIT.md) §8): a 30-frame open-loop autoregressive DiT-only rollout / object-permanence metric (the 40-frame run above uses renderer geometry plus single-step hole refinement), 100-step rollout drift, multi-photo and video input, the official HM3D `val` split (the local val split is a held-out minival subset), PSNR/SSIM for the 5,000-step CUDA checkpoint, GPU end-to-end upload/depth latency, responsive layout widths, and non-Chromium browsers.
 
 ## Known limitations
 
@@ -169,6 +243,17 @@ Full outputs, held-out DiT evaluation, purpose and limits of each number, and th
 - HM3D recordings use `habitat/hm3d-minival` (30 episodes, 1,800 frames, 10 scenes) locally and are not redistributed; the official HM3D `val` split was not downloaded. The local minival copy lacks semantic descriptors.
 - The 4060 CUDA test environment used `torch 2.4.1+cu121` and `transformers 4.57.6`, not the `requirements/reconstruction.txt` pins (`torch==2.15.0`, `transformers==5.27.1`).
 - No TURN server or automatic WebRTC reconnection; local connectivity is required. The validated browser is Chrome; responsive layout at 1280×720/900/1080 was not measured in Week 2.
+- CI covers backend lint/tests and frontend build/tests only; model, dataset, and evaluation suites are not run in CI and must be run locally.
+
+## Future improvements
+
+These are future goals, not implemented Week 2 features:
+
+- Longer-horizon and 30-frame open-loop autoregressive DiT rollouts with a drift metric on held-out HM3D views.
+- Few-step distillation (consistency or reduced DDIM steps) to bring refinement latency into an interactive budget.
+- Multi-photo pose estimation or phone AR, house-scale scenes, and video input.
+- Larger and more diverse training data, full multi-epoch GPU training, and broader held-out evaluation than 9 refinement samples.
+- Browser coverage beyond Chrome and responsive layout checks; optional GPU-resident rendering if 512×512 at 10 FPS needs more headroom.
 
 ## Documentation
 
