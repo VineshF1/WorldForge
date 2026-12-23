@@ -128,46 +128,98 @@ Repeated keydown events are ignored. Keyboard events originating from input, tex
 | DataChannel | `actions` |
 | Dummy video | 640x480 at 10 FPS |
 
-## Manual Verification
+## Photo-to-Walkthrough Procedure
 
-Run the backend from the repository root:
+Use the repository virtual environment for backend commands so the API runs
+with the same Python packages that provide depth inference. From the repository
+root:
 
 ```bash
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements/base.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements/reconstruction.txt
 ```
 
-In a separate terminal, start the frontend:
+Start the backend from the repository root:
+
+```bash
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+Start the frontend in a second terminal:
 
 ```bash
 cd frontend
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173` in the browser.
+Open `http://localhost:5173`, select one JPEG or PNG room photo (long side at
+least 1024 pixels, under 15 MB), and choose **Upload photo**. The upload request
+validates the image, runs depth and normal estimation, builds a layered scene,
+and activates it for the next WebRTC connection. The UI starts the walkthrough
+after upload; if WebRTC negotiation fails, the reconstructed scene viewer stays
+available and **Start** can retry the connection.
 
-Verify the following:
+Keyboard turns are sent through the `actions` DataChannel: **A** or **←** sends
+`TURN_LEFT`; **D** or **→** sends `TURN_RIGHT`. The acknowledgement confirms
+that the backend accepted the action. It does not by itself prove that the
+camera view visibly moved; inspect the received scene frames for that.
 
-1. The frontend page loads successfully.
-2. Click **Start** and confirm that the WebRTC connection is established.
-3. Confirm that the dummy video stream appears on the canvas.
-4. Check that the performance overlay displays connection status, FPS, latency, and frame count.
-5. Press the keyboard controls and confirm that actions are transmitted.
-6. Confirm that the action sequence counter and acknowledgements update.
-7. Click **Reset** and verify that the reset action is acknowledged.
+Frame metadata arrives on the same DataChannel. The generated-region label is
+based on its `generated` metadata: generated/refined areas, pending/unfilled
+holes, or no label for a photographed-only view. If the model/checkpoint is
+unavailable, the backend metadata reports that the region was not filled; the
+UI must not present it as generated ground truth.
 
-The Week 1 UI screenshot is available at `docs/frontend/week1_ui.png`.
+## Performance and Troubleshooting
 
-## Current Limitations
+- The scene renderer targets 512×512 at 10 FPS. The viewer overlay reports
+  received video FPS and action acknowledgement latency. `scripts/check_actions.py`
+  measures DataChannel acknowledgements; `--video` also checks received frames
+  and frame metadata for an active uploaded scene.
+- If Uvicorn is started from a Python environment without `torch` and
+  `transformers`, the backend can still serve the dummy stream but photo upload
+  returns HTTP 503. Confirm the interpreter with
+  `\.venv\Scripts\python.exe -c "import torch, transformers"` and launch the
+  backend with that same interpreter. A missing depth model cache also prevents
+  upload when offline; the first online model load retrieves the public model.
+- No TURN server is configured. Local connectivity is required for this
+  development setup; automatic WebRTC reconnection is not provided.
+- Reset returns the renderer camera to the uploaded shot pose. It does not
+  persist object interactions or provide physics.
+- Uploads and generated scene files are local under the ignored backend uploads
+  directory. Do not commit photos or scene artifacts.
 
-- Designed for local development.
-- No TURN server configured.
-- No automatic reconnection.
-- Keyboard actions and Reset are sent over the actions DataChannel, and the server acknowledges each one.
-- Displayed latency is the acknowledgement round-trip; ping/pong is the fallback until the first acknowledgement.
-- The backend streams a 640x480 dummy video at 10 FPS; the real world model is not connected yet.
-- FPS is sampled once per second and shown as a rounded value; the overlay shows `—` until the stream is active.
+## Day 14 Runtime Validation (2026-12-23)
+
+Environment: Windows, project venv Python 3.12.10, PyTorch 2.14.1+cu132,
+Transformers 5.27.1, CUDA available on NVIDIA GeForce RTX 3050 Laptop GPU
+(4 GiB). The repository reconstruction pin is `torch==2.15.0`; this venv's
+Torch version differs from that pin, but imports, CUDA probing, CPU depth
+inference, and the tested upload succeeded without changing packages.
+
+| Scenario | Observed result |
+|---|---|
+| Backend health | `GET /health` returned HTTP 200 and `status: ok` from the venv-backed server. |
+| Synthetic depth | Depth Anything V2 initialized successfully. A generated gradient-and-shape 1024×768 PNG produced finite float32 depth `(768, 1024)`, `depth.png`, and `normals.png` with CPU inference. Reported inference time: **741.84 ms**. Temporary files were removed. |
+| Scene upload and build | `POST /api/scenes` returned HTTP 200 and scene ID `34628432c8584ce3b7616cd910963bb1`. Descriptor was ready with 19,200 vertices and 37,842 triangles. Renderer disconnect cleanup removed the temporary upload afterward. |
+| 30+ frame walkthrough | Headless aiortc probe received **40 consecutive 512×512 frames** over **3.899 s**; observed rate **10.00 FPS**, with no gaps or interruptions. Metadata arrived for all 40 frames, with indices **0–39** and no gaps. |
+| Frame metadata and generated labels | 40 metadata messages accompanied frames 0–39; index step was consistently 1. Observed reasons: `mask_empty` and `model_unavailable`, with corresponding labels “no generated region (mask empty; observed geometry preserved)” and “unobserved renderer region (model unavailable; not filled)”. |
+| TURN_LEFT / TURN_RIGHT | `scripts/check_actions.py --video` accepted 100/100 actions. A separate six-action repeated/alternating left-right probe received accepted acknowledgements for all six. Manual browser verification confirmed **A visibly turned the camera left** and **D visibly turned it right**. |
+| Performance | `scripts/check_actions.py --video` (100 actions, 3 turn/move probes) measured action acknowledgement latency p50 **14.51 ms**, p95 **40.14 ms**, max **41.49 ms**; action-to-frame latency p50 **119.2 ms**, p95 **122.1 ms**, max **122.1 ms**. The 40-frame probe measured 10.00 FPS over 3.899 s. End-to-end perceived camera movement latency: **Not measured**. |
+| Manual browser verification | Photo upload completed successfully and WebRTC streaming became active. The generated-region label correctly showed the unavailable refinement model state. Browser-visible left and right camera movement was verified with A and D. No screenshot or video recording was captured. |
+| Optional refinement checkpoint | `models/checkpoints/dit_hm3d_smoke.pt` was unavailable. Refinement was not validated; metadata reported `model_unavailable` and the browser showed “Unobserved region not filled”. No successful generated or refined region is claimed. |
+
+Frontend automated checks on the merged baseline:
+`npm test -- --run` — 12 files, 113 tests passed; lint, TypeScript, and build
+passed. Backend `test_depth.py` passed (11 tests), and selected scene-build/
+renderer tests passed (3 tests). A larger selected backend workflow run
+stalled on its first `test_flow.py` upload test without a result; that suite is
+not counted as passed. Pytest also warned that it could not write its cache
+under the workspace `.pytest_cache` directory.
 
 ---
 
 **Project:** WorldForge
-**Development phase:** Week 1 - Frontend WebRTC & UI
+**Development phase:** Week 2 - Photo-to-world runtime validation
