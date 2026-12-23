@@ -112,10 +112,12 @@ Full architecture, tensor contract, configs, evaluation, and unmeasured items:
   frames + canonical action index `0..7` condition every AdaLN block via
   timestep + learned action embedding. The frozen latent schema, action enum,
   manifest schema, and message shapes are unchanged.
-- Live refinement path: action metadata → `LatentContextBuffer` → SD VAE
-  encode/decode hooks → `refine_latents(..., hole_mask=...)` → composite only
-  inside renderer hole pixels. Observed pixels stay verbatim; synthesized hole
-  pixels carry the `generated` label.
+- Live refinement path: action metadata → SD VAE encode of the current rendered
+  frame (repeated across the `N=4` context window) → `refine_latents(...,
+  hole_mask=...)` → composite only inside renderer hole pixels. Observed pixels
+  stay verbatim; synthesized hole pixels carry the `generated` label. The
+  rolling `LatentContextBuffer` lives in `models/dit/action_loop.py` and is used
+  by the action-loop probe/tests, not by the backend `HoleRefiner`.
 - Action-swap evidence on identical `ep_1001` context (`TURN_LEFT=3` vs
   `TURN_RIGHT=4`): checkpoint output `max_abs_diff=0.577003`,
   `mean_abs_diff=0.182407`, `l2_diff=7.118749`; action loop `max_abs_diff=0.530255`,
