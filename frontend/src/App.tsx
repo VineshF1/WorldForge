@@ -1,5 +1,5 @@
 ﻿
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import './App.css'
 import VideoStage from './components/VideoStage'
@@ -8,7 +8,7 @@ import { actionLabel, useKeyboardActions } from './hooks/useKeyboardActions'
 import { useActionChannel } from './hooks/useActionChannel'
 import { useFrameMetadata } from './hooks/useFrameMetadata'
 import { useWebRTC } from './hooks/useWebRTC'
-import { uploadScene } from './services/scenes'
+import { deleteScene, uploadScene } from './services/scenes'
 import type { SceneResponse } from './services/scenes'
 
 const KEY_LEGEND = [
@@ -59,11 +59,55 @@ function App() {
   const [isValidatingPhoto, setIsValidatingPhoto] = useState(false)
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false)
   const [scene, setScene] = useState<SceneResponse | null>(null)
+  const establishedSceneId = useRef<string | null>(null)
+  const sceneRef = useRef<SceneResponse | null>(null)
+  const cleanupInFlight = useRef(new Map<string, Promise<void>>())
+
+  const updateScene = (next: SceneResponse | null) => {
+    sceneRef.current = next
+    setScene(next)
+  }
+
+  const cleanupAbandonedScene = (sceneId: string) => {
+    if (establishedSceneId.current === sceneId) return Promise.resolve()
+    const existing = cleanupInFlight.current.get(sceneId)
+    if (existing) return existing
+    const cleanup = deleteScene(sceneId)
+      .catch((cause: unknown) => {
+        setPhotoError(
+          cause instanceof Error ? cause.message : 'Scene cleanup failed.',
+        )
+      })
+      .finally(() => cleanupInFlight.current.delete(sceneId))
+    cleanupInFlight.current.set(sceneId, cleanup)
+    return cleanup
+  }
+
+  useEffect(() => {
+    if (!scene) return
+    if (connectionStatus === 'disconnected' || connectionStatus === 'failed') {
+      if (establishedSceneId.current === scene.scene_id) {
+        establishedSceneId.current = null
+        updateScene(null)
+      }
+      return
+    }
+    if (connectionStatus === 'connected' || stream) {
+      establishedSceneId.current = scene.scene_id
+    }
+  }, [connectionStatus, stream, scene])
 
   const handleReset = () => {
+    const oldScene = sceneRef.current
+    const wasEstablished = oldScene !== null &&
+      establishedSceneId.current === oldScene.scene_id
     sendManualAction('RESET', seq + 1)
     reset()
-    setScene(null)
+    establishedSceneId.current = null
+    updateScene(null)
+    if (oldScene && !wasEstablished) {
+      void cleanupAbandonedScene(oldScene.scene_id)
+    }
   }
 
   const handlePhotoChange = async (
@@ -73,8 +117,14 @@ function App() {
     const file = input.files?.[0]
 
     setSelectedPhoto(null)
-    setScene(null)
+    const oldScene = sceneRef.current
+    const wasEstablished = oldScene !== null &&
+      establishedSceneId.current === oldScene.scene_id
+    establishedSceneId.current = null
+    updateScene(null)
     setPhotoError(null)
+
+    if (oldScene && !wasEstablished) await cleanupAbandonedScene(oldScene.scene_id)
 
     if (!file) return
 
@@ -122,14 +172,22 @@ function App() {
   const handlePhotoUpload = async () => {
     if (!selectedPhoto || isUploadingPhoto) return
 
+    const oldScene = sceneRef.current
+    const wasEstablished = oldScene !== null &&
+      establishedSceneId.current === oldScene.scene_id
     disconnect()
     setIsUploadingPhoto(true)
     setPhotoError(null)
-    setScene(null)
+    establishedSceneId.current = null
+    updateScene(null)
+    if (oldScene && !wasEstablished) {
+      await cleanupAbandonedScene(oldScene.scene_id)
+    }
 
     try {
       const result = await uploadScene(selectedPhoto.file)
-      setScene(result)
+      establishedSceneId.current = null
+      updateScene(result)
       // The upload made this the backend's active scene; enter the WebRTC
       // walkthrough right away. Three.js stays the fallback if it fails.
       void connect()
