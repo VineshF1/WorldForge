@@ -188,6 +188,9 @@ UI must not present it as generated ground truth.
   development setup; automatic WebRTC reconnection is not provided.
 - Reset returns the renderer camera to the uploaded shot pose. It does not
   persist object interactions or provide physics.
+- CPU-only depth inference, VAE encode/decode, and DiT refinement are slow
+  (seconds per turn in the live loop) and are not real-time; a GPU is required
+  for interactive refinement.
 - Uploads and generated scene files are local under the ignored backend uploads
   directory. Do not commit photos or scene artifacts.
 
@@ -209,15 +212,17 @@ inference, and the tested upload succeeded without changing packages.
 | TURN_LEFT / TURN_RIGHT | `scripts/check_actions.py --video` accepted 100/100 actions. A separate six-action repeated/alternating left-right probe received accepted acknowledgements for all six. Manual browser verification confirmed **A visibly turned the camera left** and **D visibly turned it right**. |
 | Performance | `scripts/check_actions.py --video` (100 actions, 3 turn/move probes) measured action acknowledgement latency p50 **14.51 ms**, p95 **40.14 ms**, max **41.49 ms**; action-to-frame latency p50 **119.2 ms**, p95 **122.1 ms**, max **122.1 ms**. The 40-frame probe measured 10.00 FPS over 3.899 s. End-to-end perceived camera movement latency: **Not measured**. |
 | Manual browser verification | Photo upload completed successfully and WebRTC streaming became active. The generated-region label correctly showed the unavailable refinement model state. Browser-visible left and right camera movement was verified with A and D. No screenshot or video recording was captured. |
-| Optional refinement checkpoint | `models/checkpoints/dit_hm3d_smoke.pt` was unavailable. Refinement was not validated; metadata reported `model_unavailable` and the browser showed “Unobserved region not filled”. No successful generated or refined region is claimed. |
+| Optional refinement checkpoint | `models/checkpoints/dit_hm3d_smoke.pt` was unavailable in the browser validation run. Refinement was not validated there; metadata reported `model_unavailable` and the browser showed “Unobserved region not filled”. No successful generated or refined region is claimed for that run. |
+| Additional local refinement probe (checkpoint present, CPU) | With `models/checkpoints/dit_hm3d_smoke.pt` loaded on CPU, a 14 s `TURN_RIGHT` probe received 140 frames and 140 metadata messages: 1 `mask_empty`, 76 `refining`, and 63 `refined` (`filled=true`, `pixel_fraction=0.4766`, label “generated (DiT hole refinement; unobserved regions synthesized, not ground truth)”). |
+| Object permanence, overlay, and determinism | Object permanence inside reconstructed geometry was not measured. Browser overlay FPS/latency readings were not recorded; the probe values above are from the headless aiortc script. Repeated TURN_LEFT/TURN_RIGHT direction determinism was not separately measured beyond the manual A/D check and accepted-action probe. |
 
-Frontend automated checks on the merged baseline:
-`npm test -- --run` — 12 files, 113 tests passed; lint, TypeScript, and build
-passed. Backend `test_depth.py` passed (11 tests), and selected scene-build/
-renderer tests passed (3 tests). A larger selected backend workflow run
-stalled on its first `test_flow.py` upload test without a result; that suite is
-not counted as passed. Pytest also warned that it could not write its cache
-under the workspace `.pytest_cache` directory.
+Frontend automated checks on PR #50 head (`7841257`):
+`npm test -- --run` — 12 files, 123 tests passed; `npm run lint`,
+`npx tsc --noEmit`, and `npm run build` passed. Backend `test_depth.py` passed
+(11 tests), and selected scene-build/renderer tests passed (3 tests). A larger
+selected backend workflow run stalled on its first `test_flow.py` upload test
+without a result; that suite is not counted as passed. Pytest also warned that
+it could not write its cache under the workspace `.pytest_cache` directory.
 
 ---
 
