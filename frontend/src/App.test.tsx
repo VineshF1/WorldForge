@@ -3,7 +3,7 @@ import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import App from './App'
 
-const { mockDataChannel, mockUploadScene, mockConnect, mockDisconnect } =
+const { mockDataChannel, mockUploadScene, mockDeleteScene, mockConnect, mockDisconnect, rtc } =
   vi.hoisted(() => {
     const listeners = new Map<string, Set<EventListener>>()
 
@@ -24,19 +24,26 @@ const { mockDataChannel, mockUploadScene, mockConnect, mockDisconnect } =
         },
       },
       mockUploadScene: vi.fn(),
+      mockDeleteScene: vi.fn().mockResolvedValue(undefined),
       mockConnect: vi.fn(),
       mockDisconnect: vi.fn(),
+      rtc: { status: 'disconnected' as 'connected' | 'disconnected' | 'failed' | 'connecting', stream: null as MediaStream | null },
     }
   })
 
 vi.mock('./services/scenes', () => ({
   uploadScene: mockUploadScene,
+  deleteScene: mockDeleteScene,
+}))
+
+vi.mock('./components/SceneViewer', () => ({
+  default: ({ sceneId }: { sceneId: string }) => <div data-testid="scene-viewer">{sceneId}</div>,
 }))
 
 vi.mock('./hooks/useWebRTC', () => ({
   useWebRTC: () => ({
-    connectionStatus: 'connected',
-    stream: null,
+    connectionStatus: rtc.status,
+    stream: rtc.stream,
     latency: null,
     error: null,
     disconnect: mockDisconnect,
@@ -146,6 +153,7 @@ describe('WorldForge Dashboard', () => {
   })
 
   it('sends RESET over the DataChannel when Reset is clicked', () => {
+    rtc.status = 'connected'
     render(<App />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
@@ -169,6 +177,9 @@ describe('Photo upload form', () => {
     vi.clearAllMocks()
     vi.stubGlobal('createImageBitmap', vi.fn())
     mockUploadScene.mockReset()
+    mockDeleteScene.mockReset().mockResolvedValue(undefined)
+    rtc.status = 'disconnected'
+    rtc.stream = null
   })
 
   it('renders the photo upload form and privacy statement', () => {
@@ -551,5 +562,138 @@ describe('Photo upload form', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Photo upload failed. Please try again.',
     )
+  })
+
+  it('keeps the scene fallback and retry after an initial connection failure', async () => {
+    mockUploadScene.mockResolvedValue({ scene_id: 'scene-retry', width: 1920, height: 1080, warnings: [] })
+    mockConnect.mockImplementationOnce(() => {
+      rtc.status = 'failed'
+      return Promise.resolve()
+    })
+    render(<App />)
+    await selectValidPhoto()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    expect(await screen.findByText('Scene ID: scene-retry')).toBeInTheDocument()
+    expect(await screen.findByTestId('scene-viewer')).toHaveTextContent('scene-retry')
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    expect(mockDeleteScene).not.toHaveBeenCalled()
+  })
+
+  it('clears an established scene on disconnect without deleting it again', async () => {
+    mockUploadScene.mockResolvedValue({ scene_id: 'scene-live', width: 1920, height: 1080, warnings: [] })
+    const view = render(<App />)
+    await selectValidPhoto()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    expect(await screen.findByText('Scene ID: scene-live')).toBeInTheDocument()
+    expect(await screen.findByTestId('scene-viewer')).toBeInTheDocument()
+    rtc.status = 'connected'
+    rtc.stream = { getTracks: vi.fn(() => []) } as unknown as MediaStream
+    view.rerender(<App />)
+    rtc.status = 'disconnected'
+    view.rerender(<App />)
+    await waitFor(() => expect(screen.queryByText('Scene ID: scene-live')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('scene-viewer')).not.toBeInTheDocument()
+    expect(mockDeleteScene).not.toHaveBeenCalled()
+  })
+
+  it('deletes an abandoned scene on reset', async () => {
+    rtc.status = 'failed'
+    mockUploadScene.mockResolvedValue({ scene_id: 'scene-abandoned', width: 1920, height: 1080, warnings: [] })
+    render(<App />)
+    await selectValidPhoto()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    await screen.findByText('Scene ID: scene-abandoned')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => expect(mockDeleteScene).toHaveBeenCalledWith('scene-abandoned'))
+  })
+
+  it('deletes the old abandoned scene before starting a replacement upload', async () => {
+    rtc.status = 'failed'
+    mockUploadScene
+      .mockResolvedValueOnce({ scene_id: 'scene-old', width: 1920, height: 1080, warnings: [] })
+      .mockResolvedValueOnce({ scene_id: 'scene-new', width: 1920, height: 1080, warnings: [] })
+    render(<App />)
+    await selectValidPhoto()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    await screen.findByText('Scene ID: scene-old')
+    const { file, bitmap } = createTestImage('replacement.jpg', 'image/jpeg', 1920, 1080)
+    vi.mocked(createImageBitmap).mockResolvedValue(bitmap as ImageBitmap)
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), { target: { files: [file] } })
+    await screen.findByText(/Selected: replacement\.jpg/)
+    expect(mockDeleteScene).toHaveBeenCalledWith('scene-old')
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    expect(await screen.findByText('Scene ID: scene-new')).toBeInTheDocument()
+  })
+
+  it('relies on backend disconnect cleanup when uploading over an established scene', async () => {
+    mockUploadScene
+      .mockResolvedValueOnce({ scene_id: 'scene-established-old', width: 1920, height: 1080, warnings: [] })
+      .mockResolvedValueOnce({ scene_id: 'scene-established-new', width: 1920, height: 1080, warnings: [] })
+    const view = render(<App />)
+    await selectValidPhoto()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    await screen.findByText('Scene ID: scene-established-old')
+    rtc.status = 'connected'
+    view.rerender(<App />)
+
+    const { file, bitmap } = createTestImage('next-room.jpg', 'image/jpeg', 1920, 1080)
+    vi.mocked(createImageBitmap).mockResolvedValue(bitmap as ImageBitmap)
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), { target: { files: [file] } })
+    await screen.findByText(/Selected: next-room\.jpg/)
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+
+    expect(await screen.findByText('Scene ID: scene-established-new')).toBeInTheDocument()
+    expect(mockDisconnect).toHaveBeenCalled()
+    expect(mockDeleteScene).not.toHaveBeenCalled()
+  })
+
+  it('waits for abandoned-scene DELETE to finish before starting replacement upload', async () => {
+    let finishDelete!: () => void
+    mockDeleteScene.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      finishDelete = resolve
+    }))
+    mockUploadScene
+      .mockResolvedValueOnce({ scene_id: 'scene-wait-old', width: 1920, height: 1080, warnings: [] })
+      .mockResolvedValueOnce({ scene_id: 'scene-wait-new', width: 1920, height: 1080, warnings: [] })
+    render(<App />)
+    await selectValidPhoto()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    await screen.findByText('Scene ID: scene-wait-old')
+
+    const { file, bitmap } = createTestImage('wait-room.jpg', 'image/jpeg', 1920, 1080)
+    vi.mocked(createImageBitmap).mockResolvedValue(bitmap as ImageBitmap)
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), { target: { files: [file] } })
+    await waitFor(() => expect(mockDeleteScene).toHaveBeenCalledWith('scene-wait-old'))
+    expect(mockUploadScene).toHaveBeenCalledTimes(1)
+
+    finishDelete()
+    await screen.findByText(/Selected: wait-room\.jpg/)
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    expect(await screen.findByText('Scene ID: scene-wait-new')).toBeInTheDocument()
+    expect(mockUploadScene).toHaveBeenCalledTimes(2)
+  })
+
+  it('coalesces concurrent cleanup attempts for the same scene', async () => {
+    let finishDelete!: () => void
+    mockDeleteScene.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      finishDelete = resolve
+    }))
+    mockUploadScene
+      .mockResolvedValueOnce({ scene_id: 'scene-coalesced', width: 1920, height: 1080, warnings: [] })
+      .mockResolvedValueOnce({ scene_id: 'scene-after-cleanup', width: 1920, height: 1080, warnings: [] })
+    render(<App />)
+    await selectValidPhoto()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    await screen.findByText('Scene ID: scene-coalesced')
+
+    const { file, bitmap } = createTestImage('replacement-a.jpg', 'image/jpeg', 1920, 1080)
+    vi.mocked(createImageBitmap).mockResolvedValue(bitmap as ImageBitmap)
+    fireEvent.change(screen.getByLabelText('Choose JPEG or PNG'), { target: { files: [file] } })
+    await waitFor(() => expect(mockDeleteScene).toHaveBeenCalledTimes(1))
+    finishDelete()
+    await screen.findByText(/Selected: replacement-a\.jpg/)
+    fireEvent.click(screen.getByRole('button', { name: 'Upload photo' }))
+    expect(await screen.findByText('Scene ID: scene-after-cleanup')).toBeInTheDocument()
+    expect(mockDeleteScene).toHaveBeenCalledTimes(1)
   })
 })
