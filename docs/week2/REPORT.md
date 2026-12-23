@@ -43,7 +43,7 @@ PR #50), 23 December 2026.
 | 11 | WASD moves the 3D camera | Keys → `actions` DataChannel → `ActionQueue` → `CameraPose` (`0.25 m` step, `30°` turn) → `SceneGeometry.render`; `RESET` returns to the shot pose |
 | 12 | Filled frame after a turn | Occlusion `hole_mask` → async DiT refinement hook; generated/pending/unavailable labels stream in frame metadata and render in the UI |
 | 13 | Upload → walkthrough in one flow | Upload validates, builds, activates the scene; UI auto-connects and streams 512×512 at 10 FPS without pressing Reset; abandoned uploads cleaned up |
-| 14 | Both review criteria on video | TURN_LEFT/RIGHT direction and repeatability measured; 40-frame walkthrough with generated labels captured; report + verification below |
+| 14 | Both review criteria captured | TURN_LEFT/RIGHT direction and repeatability measured; 40-frame PNG walkthrough with generated labels captured (renderer geometry + single-step hole refinement); report + verification below |
 
 Owners per day are the four members in §1; the detailed day-level split is in
 the internal Week 2 plan.
@@ -248,7 +248,9 @@ to CPU depth inference.
 ## 7. Mid-review captures
 
 Evidence is kept local/gitignored; no user photo, HM3D frame, latent, or
-checkpoint is committed.
+checkpoint is committed. Both criteria are verified on the renderer-geometry +
+single-step DiT hole-refinement loop; a 30-frame open-loop autoregressive
+DiT-only rollout is not measured (§10).
 
 ### Criterion 1 — TURN_LEFT vs TURN_RIGHT determinism
 
@@ -283,8 +285,8 @@ checkpoint is committed.
   48% of view` (`refine_ms=134.509`, `filled=True`); second turn (yaw +60°,
   fully unobserved): `Generated region · 100% of view` (`refine_ms=390.206`,
   `elapsed_ms=721.014`). No browser console errors or page exceptions.
-  Capture files are local only on the RTX 4060 host, under
-  `C:\Users\vasak\AppData\Local\Temp\opencode\midreview\` (frames/,
+  Capture files are local only on the RTX 4060 host, under its generic temp
+  path `<temp>\opencode\midreview\` (frames/,
   walkthrough/frame_000..039.png, screenshots/, midreview_report.json) — not
   in this repository.
 - Frontend validation: 40 consecutive 512×512 frames received in 3.899 s with
@@ -407,6 +409,10 @@ local/gitignored; the committed Week 1 manifest is unchanged.
 
 ## 10. Not measured
 
+- 30-frame open-loop autoregressive DiT rollout / object-permanence metric: not
+  measured. The 40-frame mid-review capture uses renderer geometry plus
+  single-step hole refinement with generated labels, not a 30-frame chain of
+  DiT-only predicted frames.
 - 100-step rollout drift / long-run stability metric and multi-room/house-scale
   alignment.
 - Multi-photo pose estimation (SfM or phone AR) and video input (deferred).
