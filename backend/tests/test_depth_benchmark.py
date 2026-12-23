@@ -39,10 +39,23 @@ def test_short_name_strips_org_and_hf_suffix():
     )
 
 
-def test_benchmark_reports_timings_and_saves_previews(tmp_path):
+class FakeCpuCuda:
+    def is_available(self) -> bool:
+        return False
+
+
+class FakeCpuTorch:
+    __version__ = "fake"
+
+    def __init__(self) -> None:
+        self.cuda = FakeCpuCuda()
+
+
+def test_benchmark_reports_timings_and_saves_previews(tmp_path, monkeypatch):
     scene_dir = tmp_path / "scene_bench"
     scene_dir.mkdir()
     _photo(scene_dir / "source.png")
+    monkeypatch.setattr(bench_mod, "_torch", lambda: FakeCpuTorch())
     calls: list[tuple[str, str]] = []
     models: dict[str, FakeBenchModel] = {}
 
