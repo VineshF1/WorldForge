@@ -299,7 +299,7 @@ def test_non_contiguous_frame_indices_and_hole_only_metrics(
     assert seen_frame_indices == [50]
     assert result["hole_fraction"] == pytest.approx(0.25)
     assert result["num_inference_steps"] == 8
-    # 4 MSE windows (1 call each) + 1 refine sample * 8 DDIM steps = 12 forward calls.
+    # 1 batched MSE pass (batch_size=4, 4 windows) + 1 refine sample * 8 DDIM steps = 9 forward calls.
     assert forward_calls == 9
     assert float(result["psnr_vs_vae_hole_mean"]) < float(result["psnr_vs_vae_mean"])
 
