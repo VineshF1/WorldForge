@@ -52,6 +52,25 @@ def _load_raw_frame_float(raw_dir: Path, episode_id: str, frame_idx: int) -> np.
     return arr
 
 
+def compute_hole_metrics(
+    target_hwc: np.ndarray,
+    pred_hwc: np.ndarray,
+    pixel_mask: np.ndarray,
+) -> tuple[float, float]:
+    """Compute hole-only PSNR (masked pixels, data_range=2.0) and SSIM (tight hole bbox crop)."""
+    if not np.any(pixel_mask):
+        raise ValueError("pixel_mask must contain at least one True hole pixel")
+    diff_sq = (target_hwc[pixel_mask] - pred_hwc[pixel_mask]) ** 2
+    mse = float(np.mean(diff_sq))
+    hole_psnr = float("inf") if mse == 0.0 else float(10.0 * np.log10((2.0**2) / mse))
+
+    ys, xs = np.where(pixel_mask)
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    hole_ssim = ssim(target_hwc[y0:y1, x0:x1], pred_hwc[y0:y1, x0:x1])
+    return hole_psnr, hole_ssim
+
+
 def evaluate_heldout_hm3d(
     checkpoint_path: Path,
     *,
@@ -78,11 +97,12 @@ def evaluate_heldout_hm3d(
     context_len = model.config.context_frames
 
     episodes = [EpisodeLatents(path) for path in latent_paths]
+    episodes_by_id = {ep.episode_id: ep for ep in episodes}
     dataset = ContextWindowDataset(episodes, context=context_len)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
 
     gen = torch.Generator(device="cpu").manual_seed(seed)
-    losses: list[float] = []
+    sample_mses: list[float] = []
     t0 = time.perf_counter()
 
     with torch.no_grad():
@@ -90,17 +110,17 @@ def evaluate_heldout_hm3d(
             ctx = batch["context"].to(resolved)
             act = batch["action"].to(resolved)
             target = batch["target"].to(resolved)
-            noise = torch.randn(target.shape, generator=gen, dtype=target.dtype).to(resolved)
-            timesteps = torch.randint(
-                0,
-                DEFAULT_NUM_TIMESTEPS,
-                (ctx.shape[0],),
-                generator=gen,
-                dtype=torch.int64,
-            ).to(resolved)
+            noises = []
+            ts = []
+            for _ in range(ctx.shape[0]):
+                noises.append(torch.randn((1, *target.shape[1:]), generator=gen, dtype=target.dtype))
+                ts.append(torch.randint(0, DEFAULT_NUM_TIMESTEPS, (1,), generator=gen, dtype=torch.int64))
+            noise = torch.cat(noises, dim=0).to(resolved)
+            timesteps = torch.cat(ts, dim=0).to(resolved)
             noisy_target = add_diffusion_noise(target, noise, timesteps)
             pred = model(ctx, act, noisy_target=noisy_target, timestep=timesteps)
-            losses.append(float(F.mse_loss(pred, noise).item()))
+            per_sample = F.mse_loss(pred, noise, reduction="none").mean(dim=(1, 2, 3))
+            sample_mses.extend(float(v) for v in per_sample.detach().cpu().tolist())
 
     mse_elapsed_s = time.perf_counter() - t0
 
@@ -115,9 +135,15 @@ def evaluate_heldout_hm3d(
 
     psnr_vs_vae: list[float] = []
     ssim_vs_vae: list[float] = []
+    psnr_vs_vae_hole: list[float] = []
+    ssim_vs_vae_hole: list[float] = []
     psnr_vs_raw: list[float] = []
     ssim_vs_raw: list[float] = []
+    psnr_vs_raw_hole: list[float] = []
+    ssim_vs_raw_hole: list[float] = []
     refine_times_ms: list[float] = []
+    hole_fraction = float(hole_mask.to(torch.float32).mean().item())
+    executed_steps: int | None = None
 
     for idx in sample_indices:
         sample = dataset[idx]
@@ -125,7 +151,8 @@ def evaluate_heldout_hm3d(
         target = sample["target"]
         action = int(sample["action"].item())
         ep_id = str(sample["episode_id"])
-        target_frame_idx = int(sample["t"]) + 1
+        target_pos = int(sample["t"]) + 1
+        target_frame_idx = int(episodes_by_id[ep_id].frame_indices[target_pos])
 
         ref = refine_latents(
             model,
@@ -137,20 +164,28 @@ def evaluate_heldout_hm3d(
             seed=seed + idx,
         )
         refine_times_ms.append(float(ref["elapsed_ms"]))
+        executed_steps = int(ref["renderer_metadata"]["num_inference_steps"])
 
-        dec_ref = decode_refined_frame(ref["refined_latent"], vae_instance)
+        dec_ref = decode_refined_frame(ref["refined_latent"], vae_instance, hole_mask=hole_mask)
         dec_tgt = decode_refined_frame(target, vae_instance)
+        pixel_mask = dec_ref["generated_pixel_mask"].detach().cpu().numpy()
 
         ref_hwc = dec_ref["frame"].detach().cpu().clamp(-1.0, 1.0).permute(1, 2, 0).numpy()
         tgt_hwc = dec_tgt["frame"].detach().cpu().clamp(-1.0, 1.0).permute(1, 2, 0).numpy()
 
         psnr_vs_vae.append(psnr(tgt_hwc, ref_hwc))
         ssim_vs_vae.append(ssim(tgt_hwc, ref_hwc))
+        h_psnr_vae, h_ssim_vae = compute_hole_metrics(tgt_hwc, ref_hwc, pixel_mask)
+        psnr_vs_vae_hole.append(h_psnr_vae)
+        ssim_vs_vae_hole.append(h_ssim_vae)
 
         raw_hwc = _load_raw_frame_float(raw_dir, ep_id, target_frame_idx)
         if raw_hwc is not None:
             psnr_vs_raw.append(psnr(raw_hwc, ref_hwc))
             ssim_vs_raw.append(ssim(raw_hwc, ref_hwc))
+            h_psnr_raw, h_ssim_raw = compute_hole_metrics(raw_hwc, ref_hwc, pixel_mask)
+            psnr_vs_raw_hole.append(h_psnr_raw)
+            ssim_vs_raw_hole.append(h_ssim_raw)
 
     return {
         "checkpoint": str(checkpoint_path),
@@ -160,15 +195,21 @@ def evaluate_heldout_hm3d(
         "episode_count": len(episode_ids),
         "windows": len(dataset),
         "device": str(resolved),
-        "val_mse_mean": statistics.mean(losses),
-        "val_mse_std": statistics.pstdev(losses) if len(losses) > 1 else 0.0,
+        "num_inference_steps": executed_steps or num_inference_steps,
+        "hole_fraction": hole_fraction,
+        "val_mse_mean": statistics.mean(sample_mses),
+        "val_mse_std": statistics.pstdev(sample_mses) if len(sample_mses) > 1 else 0.0,
         "mse_eval_s": mse_elapsed_s,
         "refine_samples": len(sample_indices),
         "refine_mean_ms": statistics.mean(refine_times_ms) if refine_times_ms else 0.0,
         "psnr_vs_vae_mean": statistics.mean(psnr_vs_vae),
         "ssim_vs_vae_mean": statistics.mean(ssim_vs_vae),
+        "psnr_vs_vae_hole_mean": statistics.mean(psnr_vs_vae_hole),
+        "ssim_vs_vae_hole_mean": statistics.mean(ssim_vs_vae_hole),
         "psnr_vs_raw_mean": statistics.mean(psnr_vs_raw) if psnr_vs_raw else None,
         "ssim_vs_raw_mean": statistics.mean(ssim_vs_raw) if ssim_vs_raw else None,
+        "psnr_vs_raw_hole_mean": statistics.mean(psnr_vs_raw_hole) if psnr_vs_raw_hole else None,
+        "ssim_vs_raw_hole_mean": statistics.mean(ssim_vs_raw_hole) if ssim_vs_raw_hole else None,
     }
 
 
@@ -202,7 +243,6 @@ def main(argv: list[str] | None = None) -> int:
         device=args.device,
         seed=args.seed,
     )
-
     print(
         f"Checkpoint: {result['checkpoint']} "
         f"(step={result['checkpoint_step']}, train_episodes={result['checkpoint_episodes']})"
@@ -216,22 +256,30 @@ def main(argv: list[str] | None = None) -> int:
         f"std={result['val_mse_std']:.6f} ({result['mse_eval_s']:.2f}s)"
     )
     print(
-        f"Masked hole refinement ({result['refine_samples']} samples, 25% hole): "
+        f"Masked hole refinement ({result['refine_samples']} samples, "
+        f"hole_fraction={result['hole_fraction']:.2%}, steps={result['num_inference_steps']}): "
         f"dit_refine_mean={result['refine_mean_ms']:.2f} ms"
     )
     print(
-        f"PSNR vs VAE-decoded target: {result['psnr_vs_vae_mean']:.4f} dB | "
-        f"SSIM vs VAE-decoded target: {result['ssim_vs_vae_mean']:.6f}"
+        f"Full vs VAE-decoded target: PSNR={result['psnr_vs_vae_mean']:.4f} dB | "
+        f"SSIM={result['ssim_vs_vae_mean']:.6f}"
+    )
+    print(
+        f"Hole vs VAE-decoded target: PSNR={result['psnr_vs_vae_hole_mean']:.4f} dB | "
+        f"SSIM={result['ssim_vs_vae_hole_mean']:.6f}"
     )
     if result["psnr_vs_raw_mean"] is not None:
         print(
-            f"PSNR vs raw HM3D frame:     {result['psnr_vs_raw_mean']:.4f} dB | "
-            f"SSIM vs raw HM3D frame:     {result['ssim_vs_raw_mean']:.6f}"
+            f"Full vs raw HM3D frame:     PSNR={result['psnr_vs_raw_mean']:.4f} dB | "
+            f"SSIM={result['ssim_vs_raw_mean']:.6f}"
+        )
+        print(
+            f"Hole vs raw HM3D frame:     PSNR={result['psnr_vs_raw_hole_mean']:.4f} dB | "
+            f"SSIM={result['ssim_vs_raw_hole_mean']:.6f}"
         )
     else:
         print("PSNR/SSIM vs raw HM3D frame: not measured (raw PNGs not found)")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
