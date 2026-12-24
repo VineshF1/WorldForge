@@ -11,6 +11,8 @@ export interface FrameMetadata {
   frame_index: number
   action: string
   generated: GeneratedRegionMetadata
+  num_inference_steps?: number
+  refine_ms?: number | null
 }
 
 export interface GeneratedRegionNotice {
@@ -55,7 +57,7 @@ export function parseFrameMetadata(data: unknown): FrameMetadata | null {
     return null
   }
 
-  return {
+  const parsed: FrameMetadata = {
     frame_index: message.frame_index,
     action: message.action,
     generated: {
@@ -70,6 +72,31 @@ export function parseFrameMetadata(data: unknown): FrameMetadata | null {
       detail: typeof generated.detail === 'string' ? generated.detail : null,
     },
   }
+
+  // Refinement telemetry is best-effort: malformed optional values are omitted
+  // individually so older or partial frame messages remain valid.
+  const numInferenceSteps = message.num_inference_steps
+  if (
+    typeof numInferenceSteps === 'number' &&
+    Number.isFinite(numInferenceSteps) &&
+    Number.isInteger(numInferenceSteps) &&
+    numInferenceSteps > 0
+  ) {
+    parsed.num_inference_steps = numInferenceSteps
+  }
+
+  const refineMs = message.refine_ms
+  if (refineMs === null) {
+    parsed.refine_ms = null
+  } else if (
+    typeof refineMs === 'number' &&
+    Number.isFinite(refineMs) &&
+    refineMs >= 0
+  ) {
+    parsed.refine_ms = refineMs
+  }
+
+  return parsed
 }
 
 export function describeGeneratedRegion(
