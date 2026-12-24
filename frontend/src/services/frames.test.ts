@@ -45,7 +45,7 @@ function metadata(generated: Partial<FrameMetadata['generated']>): FrameMetadata
 }
 
 describe('parseFrameMetadata', () => {
-  it('parses a backend frame metadata message', () => {
+  it('parses refinement telemetry and preserves the generated label', () => {
     expect(parseFrameMetadata(JSON.stringify(baseMessage))).toEqual({
       frame_index: 12,
       action: 'TURN_RIGHT',
@@ -57,8 +57,73 @@ describe('parseFrameMetadata', () => {
         latent_fraction: 0.3,
         detail: null,
       },
+      num_inference_steps: 4,
+      refine_ms: 1649.5,
     })
   })
+
+  it('accepts legacy frame messages without refinement telemetry', () => {
+    const legacyMessage = {
+      ...baseMessage,
+      num_inference_steps: undefined,
+      refine_ms: undefined,
+    }
+
+    const parsed = parseFrameMetadata(JSON.stringify(legacyMessage))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('num_inference_steps')
+    expect(parsed).not.toHaveProperty('refine_ms')
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
+
+  it('preserves a null refine duration', () => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({ ...baseMessage, refine_ms: null }),
+    )
+
+    expect(parsed?.refine_ms).toBeNull()
+  })
+
+  it('accepts the minimum inference step count', () => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({ ...baseMessage, num_inference_steps: 1 }),
+    )
+
+    expect(parsed?.num_inference_steps).toBe(1)
+  })
+
+  it('accepts a zero refinement duration', () => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({ ...baseMessage, refine_ms: 0 }),
+    )
+
+    expect(parsed?.refine_ms).toBe(0)
+  })
+
+  it.each([0, -1, 1.5, '4', null])(
+    'omits invalid num_inference_steps value %s without rejecting the frame',
+    (value) => {
+      const parsed = parseFrameMetadata(
+        JSON.stringify({ ...baseMessage, num_inference_steps: value }),
+      )
+
+      expect(parsed).not.toBeNull()
+      expect(parsed).not.toHaveProperty('num_inference_steps')
+    },
+  )
+
+  it.each([-0.1, '1649.5', true, {}])(
+    'omits invalid refine_ms value %s without rejecting the frame',
+    (value) => {
+      const parsed = parseFrameMetadata(
+        JSON.stringify({ ...baseMessage, refine_ms: value }),
+      )
+
+      expect(parsed).not.toBeNull()
+      expect(parsed).not.toHaveProperty('refine_ms')
+    },
+  )
 
   it('ignores non-frame messages and malformed payloads', () => {
     expect(parseFrameMetadata(JSON.stringify({ type: 'ack', seq: 1 }))).toBeNull()
