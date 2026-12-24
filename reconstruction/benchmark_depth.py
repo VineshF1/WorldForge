@@ -1,13 +1,22 @@
 """Benchmark candidate depth models on one uploaded scene photo (optional).
 
-Compares the current small CPU model against bigger Depth Anything V2 variants
-(and the metric indoor model) on the same photo: weight load time, per-run
+Compares the current small CPU model against other Depth Anything V2 variants
+or Depth Anything 3 candidates on the same photo: weight load time, per-run
 inference time, peak CUDA memory, and raw output range. Preview PNGs go to
 <scene_dir>/bench/ (gitignored under backend/uploads/); depth.npy, depth.png
 and normals.png are never touched.
 
+Depth Anything 3 ids (for example depth-anything/DA3-SMALL,
+depth-anything/DA3MONO-LARGE, depth-anything/DA3METRIC-LARGE) load through the
+optional ``depth-anything-3`` package, imported lazily here and not added to
+requirements. No ``trust_remote_code`` is used; a missing package or failed
+model records an error entry and the rest of the run continues.
+
 Run on the WSL CUDA host (Bhargav's RTX 4060) from the repo root:
-  python -m reconstruction.benchmark_depth --scene-dir backend/uploads/sample --device cuda
+  python -m reconstruction.benchmark_depth --scene-dir backend/uploads/sample \
+    --device cuda --models depth-anything/Depth-Anything-V2-Small-hf \
+      depth-anything/DA3-SMALL depth-anything/DA3MONO-LARGE \
+      depth-anything/DA3METRIC-LARGE
 """
 
 from __future__ import annotations
@@ -28,6 +37,16 @@ DEFAULT_MODELS = (
     "depth-anything/Depth-Anything-V2-Base-hf",
     "depth-anything/Depth-Anything-V2-Large-hf",
     "depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf",
+)
+
+# Apache-2.0 DA3 candidates checked 2026-12-24 (ids are case-insensitive on
+# Hugging Face; these are the canonical spellings). Licence clearance is a
+# separate gate: DA3-LARGE, DA3-GIANT and nested giant weights are CC BY-NC.
+DA3_CANDIDATE_MODELS = (
+    "depth-anything/DA3-SMALL",
+    "depth-anything/DA3-BASE",
+    "depth-anything/DA3MONO-LARGE",
+    "depth-anything/DA3METRIC-LARGE",
 )
 
 
@@ -60,6 +79,56 @@ def _cuda_target(torch, device: str):
         return None
 
 
+def is_da3_model(model_id: str) -> bool:
+    """Load recognition by id prefix; licence approval is a separate gate."""
+    return model_id.strip().lower().startswith("depth-anything/da3")
+
+
+def _da3_device(device: str) -> str:
+    normalized = device.strip().lower()
+    if normalized in ("", "cpu"):
+        return "cpu"
+    if normalized == "gpu":
+        return "cuda"
+    if normalized.startswith("gpu:"):
+        return "cuda:" + normalized.split(":", 1)[1]
+    return normalized
+
+
+class _Da3Adapter:
+    """Adapt DepthAnything3.inference(...) to the depth pipeline call shape."""
+
+    def __init__(self, model: object) -> None:
+        self._model = model
+
+    def __call__(self, image: Image.Image) -> dict[str, object]:
+        prediction = self._model.inference([image])  # type: ignore[attr-defined]
+        depth = getattr(prediction, "depth", None)
+        if depth is None:
+            raise RuntimeError("Depth Anything 3 prediction has no depth map")
+        return {"predicted_depth": depth}
+
+
+def load_da3_model(model_id: str, device: str = "cpu") -> _Da3Adapter:
+    """Load a DA3 candidate via the optional package; never trust remote code."""
+    try:
+        from depth_anything_3.api import DepthAnything3
+    except ImportError as exc:
+        raise RuntimeError(
+            f"{model_id} requires the optional 'depth-anything-3' package "
+            f"(not in requirements; install only after approval): {exc}"
+        ) from exc
+    model = DepthAnything3.from_pretrained(model_id)
+    model = model.to(device=_da3_device(device))
+    return _Da3Adapter(model)
+
+
+def load_depth_model(model_id: str, device: str = "cpu") -> object:
+    if is_da3_model(model_id):
+        return load_da3_model(model_id, device)
+    return load_model(model_id, device=device)
+
+
 def benchmark(
     scene_dir: Path,
     models: Sequence[str] = DEFAULT_MODELS,
@@ -73,7 +142,7 @@ def benchmark(
     out_dir = scene_dir / "bench"
     out_dir.mkdir(parents=True, exist_ok=True)
     if loader is None:
-        loader = load_model
+        loader = load_depth_model
     torch = _torch()
     cuda = _cuda_active(torch)
     cuda_target = _cuda_target(torch, device)
@@ -172,7 +241,15 @@ def main(argv: list[str] | None = None) -> int:
         description="Benchmark depth models on one uploaded scene photo."
     )
     parser.add_argument("--scene-dir", type=Path, required=True)
-    parser.add_argument("--models", nargs="+", default=list(DEFAULT_MODELS))
+    parser.add_argument(
+        "--models",
+        nargs="+",
+        default=list(DEFAULT_MODELS),
+        help=(
+            "Hugging Face model ids to benchmark; Depth Anything 3 ids load "
+            "through the optional depth-anything-3 package."
+        ),
+    )
     parser.add_argument("--device", default="cuda", help="'cpu', 'cuda', or 'cuda:N'")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=1)

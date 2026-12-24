@@ -1,4 +1,6 @@
 import json
+import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -6,6 +8,7 @@ import pytest
 from PIL import Image
 
 from reconstruction import benchmark_depth as bench_mod
+from reconstruction import depth as depth_mod
 from reconstruction.benchmark_depth import benchmark, short_name
 
 
@@ -39,10 +42,23 @@ def test_short_name_strips_org_and_hf_suffix():
     )
 
 
-def test_benchmark_reports_timings_and_saves_previews(tmp_path):
+class FakeCpuCuda:
+    def is_available(self) -> bool:
+        return False
+
+
+class FakeCpuTorch:
+    __version__ = "fake"
+
+    def __init__(self) -> None:
+        self.cuda = FakeCpuCuda()
+
+
+def test_benchmark_reports_timings_and_saves_previews(tmp_path, monkeypatch):
     scene_dir = tmp_path / "scene_bench"
     scene_dir.mkdir()
     _photo(scene_dir / "source.png")
+    monkeypatch.setattr(bench_mod, "_torch", lambda: FakeCpuTorch())
     calls: list[tuple[str, str]] = []
     models: dict[str, FakeBenchModel] = {}
 
@@ -266,3 +282,180 @@ def test_cli_prints_json_and_passes_models(tmp_path, monkeypatch, capsys):
     assert [entry["model_id"] for entry in payload["models"]] == ["org/Only-Model-hf"]
     assert seen == {"model_id": "org/Only-Model-hf", "device": "cpu"}
     assert (scene_dir / "bench" / "only-model.png").is_file()
+
+
+def test_is_da3_model_matches_only_da3_ids():
+    assert bench_mod.is_da3_model("depth-anything/DA3-SMALL")
+    assert bench_mod.is_da3_model("depth-anything/da3metric-large")
+    assert not bench_mod.is_da3_model("depth-anything/Depth-Anything-V2-Small-hf")
+
+
+def test_default_models_unchanged_and_exclude_da3():
+    assert bench_mod.DEFAULT_MODELS == (
+        depth_mod.MODEL_ID,
+        "depth-anything/Depth-Anything-V2-Base-hf",
+        "depth-anything/Depth-Anything-V2-Large-hf",
+        "depth-anything/Depth-Anything-V2-Metric-Indoor-Large-hf",
+    )
+    assert all("da3" not in model.lower() for model in bench_mod.DEFAULT_MODELS)
+
+
+def test_load_depth_model_routes_da3_and_v2(monkeypatch):
+    calls: list[tuple[str, str, str]] = []
+
+    def fake_load_model(model_id: str, device: str = "cpu") -> str:
+        calls.append(("v2", model_id, device))
+        return "v2-model"
+
+    def fake_load_da3(model_id: str, device: str = "cpu") -> str:
+        calls.append(("da3", model_id, device))
+        return "da3-model"
+
+    monkeypatch.setattr(bench_mod, "load_model", fake_load_model)
+    monkeypatch.setattr(bench_mod, "load_da3_model", fake_load_da3)
+
+    assert (
+        bench_mod.load_depth_model("depth-anything/DA3-SMALL", "cuda:1")
+        == "da3-model"
+    )
+    assert (
+        bench_mod.load_depth_model(
+            "depth-anything/Depth-Anything-V2-Small-hf", "cpu"
+        )
+        == "v2-model"
+    )
+    assert calls == [
+        ("da3", "depth-anything/DA3-SMALL", "cuda:1"),
+        ("v2", "depth-anything/Depth-Anything-V2-Small-hf", "cpu"),
+    ]
+
+
+def test_benchmark_da3_candidate_uses_optional_package_and_device(
+    tmp_path, monkeypatch
+):
+    scene_dir = tmp_path / "scene_da3"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    seen: dict[str, object] = {}
+
+    class FakePrediction:
+        depth = _ramp()[None, :, :]
+
+    class FakeDa3Model:
+        def __init__(self) -> None:
+            self.to_device: str | None = None
+            self.inference_calls: list[list[object]] = []
+
+        def to(self, device: str | None = None) -> "FakeDa3Model":
+            self.to_device = device
+            return self
+
+        def inference(self, images: list[object]) -> FakePrediction:
+            self.inference_calls.append(images)
+            return FakePrediction()
+
+    model = FakeDa3Model()
+
+    class FakeDA3:
+        @classmethod
+        def from_pretrained(cls, model_id: str) -> FakeDa3Model:
+            seen["model_id"] = model_id
+            return model
+
+    fake_api = types.ModuleType("depth_anything_3.api")
+    fake_api.DepthAnything3 = FakeDA3  # type: ignore[attr-defined]
+    fake_pkg = types.ModuleType("depth_anything_3")
+    fake_pkg.__path__ = []  # type: ignore[attr-defined]
+    fake_pkg.api = fake_api  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "depth_anything_3", fake_pkg)
+    monkeypatch.setitem(sys.modules, "depth_anything_3.api", fake_api)
+    monkeypatch.setattr(bench_mod, "_torch", lambda: FakeCpuTorch())
+
+    result = benchmark(
+        scene_dir,
+        models=["depth-anything/DA3-SMALL"],
+        device="cuda:1",
+        runs=1,
+        warmup=1,
+    )
+
+    assert seen == {"model_id": "depth-anything/DA3-SMALL"}
+    assert model.to_device == "cuda:1"
+    assert len(model.inference_calls) == 2
+    assert isinstance(model.inference_calls[0][0], Image.Image)
+    entry = result["models"][0]
+    assert entry["model_id"] == "depth-anything/DA3-SMALL"
+    assert entry["device"] == "cuda:1"
+    assert entry["depth_shape"] == [48, 64]
+    assert entry["peak_allocated_mb"] is None
+    assert (scene_dir / "bench" / "da3-small.png").is_file()
+
+
+def test_da3_missing_package_records_error_and_continues(tmp_path, monkeypatch):
+    scene_dir = tmp_path / "scene_da3_missing"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    monkeypatch.setitem(sys.modules, "depth_anything_3", None)
+    monkeypatch.setitem(sys.modules, "depth_anything_3.api", None)
+    monkeypatch.setattr(bench_mod, "_torch", lambda: FakeCpuTorch())
+
+    def fake_load_model(model_id: str, device: str = "cpu") -> FakeBenchModel:
+        return FakeBenchModel(scale=5.0)
+
+    monkeypatch.setattr(bench_mod, "load_model", fake_load_model)
+
+    result = benchmark(
+        scene_dir,
+        models=[
+            "depth-anything/DA3-SMALL",
+            "depth-anything/Depth-Anything-V2-Small-hf",
+        ],
+        device="cpu",
+        runs=1,
+        warmup=0,
+    )
+
+    bad, good = result["models"]
+    assert bad["model_id"] == "depth-anything/DA3-SMALL"
+    assert "depth-anything-3" in str(bad["error"])
+    assert good["model_id"] == "depth-anything/Depth-Anything-V2-Small-hf"
+    assert "error" not in good
+    assert sorted(path.name for path in (scene_dir / "bench").iterdir()) == [
+        "depth-anything-v2-small.png"
+    ]
+
+
+def test_cli_default_models_use_default_loader(tmp_path, monkeypatch, capsys):
+    scene_dir = tmp_path / "scene_cli_default"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    seen: list[tuple[str, str]] = []
+
+    def fake_loader(model_id: str, device: str = "cpu") -> FakeBenchModel:
+        seen.append((model_id, device))
+        return FakeBenchModel(scale=4.0)
+
+    monkeypatch.setattr(bench_mod, "load_depth_model", fake_loader)
+    monkeypatch.setattr(bench_mod, "_torch", lambda: FakeCpuTorch())
+
+    assert (
+        bench_mod.main(
+            [
+                "--scene-dir",
+                str(scene_dir),
+                "--device",
+                "cpu",
+                "--runs",
+                "1",
+                "--warmup",
+                "0",
+            ]
+        )
+        == 0
+    )
+
+    payload = json.loads(capsys.readouterr().out)
+    assert [entry["model_id"] for entry in payload["models"]] == list(
+        bench_mod.DEFAULT_MODELS
+    )
+    assert seen == [(model_id, "cpu") for model_id in bench_mod.DEFAULT_MODELS]
