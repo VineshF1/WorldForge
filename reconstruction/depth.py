@@ -4,6 +4,11 @@ Model: depth-anything/Depth-Anything-V2-Small-hf (Apache-2.0, CPU inference).
 Depth is relative, not metric, and normals are derived from the depth gradient
 in pixel space, so they are an estimate rather than measured surface normals.
 
+Raw candidate depth must be finite and use "larger = farther". Any positive
+relative or metric range is min-max normalised to the relative contract below;
+absolute metric scale is discarded (candidates returning inverse/disparity or
+non-finite maps are incompatible without explicit preprocessing).
+
 Outputs are written beside the source photo in backend/uploads/<scene_id>/:
   depth.npy    float32 (H, W), min-max normalised to [0, 1]; 1.0 is the
                model's largest predicted depth value for the image
@@ -24,6 +29,11 @@ from PIL import Image
 MODEL_ID = "depth-anything/Depth-Anything-V2-Small-hf"
 MODEL_LICENSE = "Apache-2.0"
 SOURCE_NAMES = ("source.jpg", "source.png")
+
+
+def _require_finite(name: str, array: np.ndarray) -> None:
+    if not np.all(np.isfinite(array)):
+        raise ValueError(f"{name} contains non-finite values")
 
 
 def find_source(scene_dir: Path) -> Path:
@@ -77,10 +87,13 @@ def depth_to_array(output: object) -> np.ndarray:
     array = np.squeeze(np.asarray(array, dtype=np.float32))
     if array.ndim != 2:
         raise ValueError(f"expected a 2D depth map, got shape {array.shape}")
+    _require_finite("depth map", array)
     return array
 
 
 def normalize_depth(depth: np.ndarray) -> np.ndarray:
+    depth = np.asarray(depth, dtype=np.float32)
+    _require_finite("depth map", depth)
     low = float(depth.min())
     high = float(depth.max())
     if high - low < 1e-8:
@@ -90,7 +103,9 @@ def normalize_depth(depth: np.ndarray) -> np.ndarray:
 
 def normals_from_depth(depth_normalized: np.ndarray) -> np.ndarray:
     """Pixel-space normals from a normalized depth field, unit length."""
-    grad_y, grad_x = np.gradient(depth_normalized.astype(np.float32))
+    depth_normalized = np.asarray(depth_normalized, dtype=np.float32)
+    _require_finite("depth map", depth_normalized)
+    grad_y, grad_x = np.gradient(depth_normalized)
     ones = np.ones_like(grad_x, dtype=np.float32)
     normals = np.dstack((-grad_x, -grad_y, ones))
     length = np.linalg.norm(normals, axis=2, keepdims=True)
@@ -100,6 +115,8 @@ def normals_from_depth(depth_normalized: np.ndarray) -> np.ndarray:
 def save_outputs(
     depth_normalized: np.ndarray, normals: np.ndarray, out_dir: Path
 ) -> tuple[Path, Path, Path]:
+    _require_finite("depth map", np.asarray(depth_normalized, dtype=np.float32))
+    _require_finite("normals", np.asarray(normals, dtype=np.float32))
     depth_npy = out_dir / "depth.npy"
     depth_png = out_dir / "depth.png"
     normals_png = out_dir / "normals.png"
