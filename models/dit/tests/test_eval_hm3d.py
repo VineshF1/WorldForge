@@ -109,7 +109,8 @@ def test_load_split_episode_ids_and_heldout_eval(
     assert math.isfinite(float(result["psnr_vs_vae_mean"]))
     assert 0.0 <= float(result["ssim_vs_vae_mean"]) <= 1.0
     assert result["psnr_vs_raw_mean"] is None
-
+    assert float(result["refine_median_ms"]) >= 0.0
+    assert float(result["elapsed_ms"]) > 0.0
 
 def test_uneven_last_batch_matches_batch_size_one(
     tmp_path: Path,
