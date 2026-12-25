@@ -86,6 +86,7 @@ def evaluate_heldout_hm3d(
     vae: SDVAE | None = None,
 ) -> dict[str, Any]:
     """Evaluate a DiT checkpoint on held-out HM3D episodes (MSE loss + hole-refinement PSNR/SSIM)."""
+    eval_t0 = time.perf_counter()
     episode_ids = load_split_episode_ids(split_path, split=split)
     latent_paths = [latents_dir / f"{ep_id}.npz" for ep_id in episode_ids]
     missing = [str(p) for p in latent_paths if not p.is_file()]
@@ -202,6 +203,8 @@ def evaluate_heldout_hm3d(
         "mse_eval_s": mse_elapsed_s,
         "refine_samples": len(sample_indices),
         "refine_mean_ms": statistics.mean(refine_times_ms) if refine_times_ms else 0.0,
+        "refine_median_ms": statistics.median(refine_times_ms) if refine_times_ms else 0.0,
+        "elapsed_ms": (time.perf_counter() - eval_t0) * 1000.0,
         "psnr_vs_vae_mean": statistics.mean(psnr_vs_vae),
         "ssim_vs_vae_mean": statistics.mean(ssim_vs_vae),
         "psnr_vs_vae_hole_mean": statistics.mean(psnr_vs_vae_hole),
@@ -258,7 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Masked hole refinement ({result['refine_samples']} samples, "
         f"hole_fraction={result['hole_fraction']:.2%}, steps={result['num_inference_steps']}): "
-        f"dit_refine_mean={result['refine_mean_ms']:.2f} ms"
+        f"dit_refine_mean={result['refine_mean_ms']:.2f} ms | "
+        f"dit_refine_median={result['refine_median_ms']:.2f} ms | "
+        f"total_elapsed={result['elapsed_ms']:.2f} ms"
     )
     print(
         f"Full vs VAE-decoded target: PSNR={result['psnr_vs_vae_mean']:.4f} dB | "

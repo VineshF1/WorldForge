@@ -17,6 +17,7 @@ from models.dit.refine import (
     hole_mask_from_render_frame,
     refine_latents,
 )
+from models.dit.smoke import DEFAULT_NUM_TIMESTEPS
 from models.dit.train import train_dit
 from models.vae.latent_io import save_latents
 from models.vae.sdvae import SDVAE
@@ -218,3 +219,59 @@ def test_cross_module_refine_and_sdvae_decode(
     assert decoded["generated_pixel_mask"][:, 64:].all()
     assert not decoded["generated_pixel_mask"][:, :64].any()
     assert decoded["generated_label"] == GENERATED_REGION_LABEL
+
+
+def test_num_inference_steps_controls_denoising_loop_and_metadata(tmp_path: Path) -> None:
+    """Changing num_inference_steps must run that exact DDIM loop count and schedule."""
+    npz_path = _write_synthetic_episode(tmp_path / "ep_1004.npz")
+    summary = train_dit(
+        [npz_path],
+        steps=2,
+        batch_size=2,
+        seed=11,
+        device="cpu",
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        out_dir=tmp_path / "ckpt",
+        checkpoint_name="steps_param.pt",
+    )
+    model, _ = load_checkpoint(Path(str(summary["checkpoint_path"])), device="cpu")
+    ctx = torch.randn(1, 4, 4, 16, 16)
+    obs = torch.randn(1, 4, 16, 16)
+    hole = torch.ones((16, 16), dtype=torch.bool)
+
+    recorded_timesteps: list[int] = []
+    orig_forward = model.forward
+
+    def _recording_forward(*args, **kwargs):
+        recorded_timesteps.append(int(kwargs["timestep"][0].item()))
+        return orig_forward(*args, **kwargs)
+
+    model.forward = _recording_forward  # type: ignore[method-assign]
+
+    outputs_by_steps: dict[int, torch.Tensor] = {}
+    for steps in (1, 2, 4, 8):
+        recorded_timesteps.clear()
+        res = refine_latents(
+            model,
+            ctx,
+            3,
+            hole,
+            observed_latent=obs,
+            num_inference_steps=steps,
+            seed=42,
+        )
+        expected_schedule = torch.linspace(
+            DEFAULT_NUM_TIMESTEPS - 1,
+            0,
+            steps=steps,
+            dtype=torch.int64,
+        ).tolist()
+        assert recorded_timesteps == expected_schedule
+        assert len(recorded_timesteps) == steps
+        assert res["renderer_metadata"]["num_inference_steps"] == steps
+        outputs_by_steps[steps] = res["refined_latent"]
+
+    assert not torch.allclose(outputs_by_steps[8], outputs_by_steps[2])
+    assert not torch.allclose(outputs_by_steps[8], outputs_by_steps[4])
