@@ -459,3 +459,43 @@ def test_cli_default_models_use_default_loader(tmp_path, monkeypatch, capsys):
         bench_mod.DEFAULT_MODELS
     )
     assert seen == [(model_id, "cpu") for model_id in bench_mod.DEFAULT_MODELS]
+
+
+class _FixedOutputModel:
+    def __init__(self, output: object) -> None:
+        self.output = output
+
+    def __call__(self, image: Image.Image) -> object:
+        assert isinstance(image, Image.Image)
+        return self.output
+
+
+def test_benchmark_records_non_finite_candidate_and_continues(tmp_path):
+    scene_dir = tmp_path / "scene_non_finite"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    bad_map = _ramp()[None, :, :].copy()
+    bad_map[0, 2, 3] = np.nan
+
+    def loader(model_id: str, device: str = "cpu") -> object:
+        if model_id == "depth-anything/DA3-SMALL":
+            return _FixedOutputModel({"predicted_depth": bad_map})
+        return FakeBenchModel(scale=4.0)
+
+    result = benchmark(
+        scene_dir,
+        models=["depth-anything/DA3-SMALL", "depth-anything/DA3METRIC-LARGE"],
+        device="cpu",
+        runs=1,
+        warmup=0,
+        loader=loader,
+    )
+
+    bad, good = result["models"]
+    assert bad["model_id"] == "depth-anything/DA3-SMALL"
+    assert "non-finite" in str(bad["error"])
+    assert good["model_id"] == "depth-anything/DA3METRIC-LARGE"
+    assert "error" not in good
+    assert sorted(path.name for path in (scene_dir / "bench").iterdir()) == [
+        "da3metric-large.png"
+    ]
