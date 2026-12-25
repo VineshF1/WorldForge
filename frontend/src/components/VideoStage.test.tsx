@@ -222,6 +222,51 @@ describe('VideoStage', () => {
     expect(label).toHaveTextContent('synthesized, not ground truth')
   })
 
+  it.each([
+    {
+      name: 'valid telemetry',
+      telemetry: { num_inference_steps: 4, refine_ms: 123.5 },
+    },
+    {
+      name: 'a null refinement duration',
+      telemetry: { num_inference_steps: 4, refine_ms: null },
+    },
+  ])('keeps the existing notice and controls with $name', ({ telemetry }) => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        frameMetadata={{
+          frame_index: 3,
+          action: 'TURN_RIGHT',
+          generated: {
+            label:
+              'generated (DiT hole refinement; unobserved regions synthesized, not ground truth)',
+            filled: true,
+            reason: 'refined',
+            pixel_fraction: 0.25,
+            latent_fraction: 0.3,
+            detail: null,
+          },
+          ...telemetry,
+        }}
+      />,
+    )
+
+    const label = screen.getByTestId('generated-label')
+
+    expect(label).toHaveAttribute('data-state', 'generated')
+    expect(label).toHaveTextContent('Generated region \u00b7 25% of view')
+    expect(label).toHaveTextContent('synthesized, not ground truth')
+    expect(label).not.toHaveTextContent('123.5')
+    expect(label).not.toHaveTextContent('4')
+    const startButton = screen.getByRole('button', { name: 'Start' })
+    expect(startButton).toBeEnabled()
+    fireEvent.click(startButton)
+    expect(defaultProps.connect).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    expect(screen.getByLabelText('Performance statistics')).toBeInTheDocument()
+  })
+
   it('shows a refinement indicator while holes are pending', () => {
     render(
       <VideoStage

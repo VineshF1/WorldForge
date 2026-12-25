@@ -83,6 +83,8 @@ describe('parseFrameMetadata', () => {
     )
 
     expect(parsed?.refine_ms).toBeNull()
+    expect(parsed?.num_inference_steps).toBe(4)
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
   })
 
   it('accepts the minimum inference step count', () => {
@@ -102,7 +104,7 @@ describe('parseFrameMetadata', () => {
   })
 
   it.each([0, -1, 1.5, '4', null])(
-    'omits invalid num_inference_steps value %s without rejecting the frame',
+    'omits invalid num_inference_steps value %s without rejecting the frame or label',
     (value) => {
       const parsed = parseFrameMetadata(
         JSON.stringify({ ...baseMessage, num_inference_steps: value }),
@@ -110,11 +112,12 @@ describe('parseFrameMetadata', () => {
 
       expect(parsed).not.toBeNull()
       expect(parsed).not.toHaveProperty('num_inference_steps')
+      expect(parsed?.generated.label).toBe(baseMessage.generated.label)
     },
   )
 
   it.each([-0.1, '1649.5', true, {}])(
-    'omits invalid refine_ms value %s without rejecting the frame',
+    'omits invalid refine_ms value %s without rejecting the frame or label',
     (value) => {
       const parsed = parseFrameMetadata(
         JSON.stringify({ ...baseMessage, refine_ms: value }),
@@ -122,8 +125,22 @@ describe('parseFrameMetadata', () => {
 
       expect(parsed).not.toBeNull()
       expect(parsed).not.toHaveProperty('refine_ms')
+      expect(parsed?.generated.label).toBe(baseMessage.generated.label)
     },
   )
+
+  it('omits non-finite JSON numbers without rejecting generated metadata', () => {
+    const nonFiniteMessage = JSON.stringify(baseMessage)
+      .replace('"num_inference_steps":4', '"num_inference_steps":1e999')
+      .replace('"refine_ms":1649.5', '"refine_ms":1e999')
+
+    const parsed = parseFrameMetadata(nonFiniteMessage)
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('num_inference_steps')
+    expect(parsed).not.toHaveProperty('refine_ms')
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
 
   it('ignores non-frame messages and malformed payloads', () => {
     expect(parseFrameMetadata(JSON.stringify({ type: 'ack', seq: 1 }))).toBeNull()

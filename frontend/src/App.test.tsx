@@ -550,6 +550,63 @@ describe('Photo upload form', () => {
     ).toHaveTextContent('Generated region · 25% of view')
   })
 
+  it.each([
+    { name: 'telemetry is absent', telemetry: {} },
+    {
+      name: 'valid telemetry is present',
+      telemetry: { num_inference_steps: 4, refine_ms: 123.5 },
+    },
+    {
+      name: 'refine_ms is null',
+      telemetry: { num_inference_steps: 4, refine_ms: null },
+    },
+    {
+      name: 'optional telemetry is malformed',
+      telemetry: { num_inference_steps: -2, refine_ms: 'slow' },
+    },
+  ])('preserves the live generated label and controls when $name', ({ telemetry }) => {
+    render(<App />)
+
+    act(() => {
+      mockDataChannel.emit(
+        'message',
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'frame',
+            frame_index: 10,
+            action: 'TURN_RIGHT',
+            generated: {
+              label:
+                'generated (DiT hole refinement; unobserved regions synthesized, not ground truth)',
+              filled: true,
+              reason: 'refined',
+              pixel_fraction: 0.25,
+              latent_fraction: 0.3,
+              detail: null,
+            },
+            ...telemetry,
+          }),
+        }),
+      )
+    })
+
+    const label = screen.getByTestId('generated-label')
+
+    expect(label).toHaveAttribute('data-state', 'generated')
+    expect(label).toHaveTextContent('Generated region · 25% of view')
+    expect(label).toHaveTextContent('synthesized, not ground truth')
+    expect(label).not.toHaveTextContent('123.5')
+    expect(label).not.toHaveTextContent('4 inference steps')
+    expect(screen.getByText('NONE')).toBeInTheDocument()
+    expect(screen.getByText('Sequence')).toBeInTheDocument()
+    expect(screen.getByText('Stream')).toBeInTheDocument()
+    const startButton = screen.getByRole('button', { name: 'Start' })
+    expect(startButton).toBeEnabled()
+    fireEvent.click(startButton)
+    expect(mockConnect).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+  })
+
   it('uses the fallback message for an unexpected upload failure', async () => {
     mockUploadScene.mockRejectedValue('unexpected upload failure')
 
