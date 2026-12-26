@@ -132,8 +132,6 @@ def refine_latents(
         )
     bsz, _n, channels, height, width = ctx_in.shape
     ctx_in = ctx_in.to(device=device, dtype=torch.float32)
-    hist_gen = torch.Generator(device="cpu").manual_seed(seed + 10_000)
-    ctx_in = apply_history_noise(ctx_in, noise_std, generator=hist_gen)
 
     if observed_latent is None:
         obs = ctx_in[:, -1].clone()
@@ -155,6 +153,9 @@ def refine_latents(
         if not torch.isfinite(obs).all():
             raise ValueError("observed_latent must not contain NaN or Inf values")
         obs = obs.to(device=device, dtype=torch.float32)
+
+    hist_gen = torch.Generator(device="cpu").manual_seed(seed + 10_000)
+    ctx_in = apply_history_noise(ctx_in, noise_std, generator=hist_gen)
 
     mask_4d = downsample_hole_mask(hole_mask, latent_size=latent_size).to(device=device)
     if mask_4d.shape[0] == 1 and bsz > 1:
@@ -299,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("models/vae/outputs/refine_preview.png"),
     )
     args = parser.parse_args(argv)
+    validate_history_noise_std(args.history_noise_std)
 
     raw = load_latents(args.latents)
     assert set(raw.keys()) == set(REQUIRED_KEYS)

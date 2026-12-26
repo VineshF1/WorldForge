@@ -234,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log-every", type=int, default=1)
     parser.add_argument("--history-noise-std", type=float, default=DEFAULT_HISTORY_NOISE_STD)
     args = parser.parse_args(argv)
+    validate_history_noise_std(args.history_noise_std)
 
     paths = _discover_latents(args.latents, args.latents_dir, args.pattern)
     train_dit(

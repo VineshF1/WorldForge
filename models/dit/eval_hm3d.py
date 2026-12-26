@@ -244,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", default="auto")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
+    validate_history_noise_std(args.history_noise_std)
 
     result = evaluate_heldout_hm3d(
         args.checkpoint,

@@ -456,13 +456,72 @@ def test_nonzero_history_noise_parameter_use_and_determinism(
     )
 
 
+def test_refine_preserves_outside_hole_when_observed_latent_omitted_and_noise_nonzero(
+    tmp_path: Path,
+) -> None:
+    """With observed_latent=None and history_noise_std > 0, outside-hole output stays clean."""
+    npz_path = _write_episode(tmp_path / "ep_1001.npz", seed=6)
+    summary = train_dit(
+        [npz_path],
+        steps=2,
+        batch_size=2,
+        seed=42,
+        device="cpu",
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        out_dir=tmp_path / "ckpt",
+        checkpoint_name="obs_preserve.pt",
+    )
+    model, _ = load_checkpoint(Path(str(summary["checkpoint_path"])), device="cpu")
+    raw_ctx = ContextWindowDataset([EpisodeLatents(npz_path)], context=4)[0]["context"]
+    hole = torch.zeros((16, 16), dtype=torch.bool)
+    hole[:, 12:] = True
+
+    seen_ctxs: list[torch.Tensor] = []
+    orig_forward = model.forward
+
+    def _spy_forward(context, action, **kwargs):
+        seen_ctxs.append(context.detach().clone())
+        return orig_forward(context, action, **kwargs)
+
+    model.forward = _spy_forward  # type: ignore[method-assign]
+
+    res = refine_latents(
+        model,
+        raw_ctx,
+        3,
+        hole,
+        observed_latent=None,
+        num_inference_steps=4,
+        seed=42,
+        history_noise_std=0.25,
+    )
+
+    assert not torch.allclose(seen_ctxs[0].squeeze(0), raw_ctx)
+    outside_diff = (res["refined_latent"][:, ~hole] - raw_ctx[-1][:, ~hole]).abs().max().item()
+    assert outside_diff == 0.0
+
+
 def test_cli_history_noise_std_validation(tmp_path: Path) -> None:
-    npz_path = _write_episode(tmp_path / "ep_1001.npz", seed=5)
+    """All CLIs must reject invalid --history-noise-std before loading checkpoints/data."""
+    missing_file = tmp_path / "does_not_exist"
     with pytest.raises(ValueError, match="history_noise_std"):
-        train_main(["--latents", str(npz_path), "--history-noise-std", "-0.2"])
+        train_main(["--latents", str(missing_file), "--history-noise-std", "-0.2"])
     with pytest.raises(ValueError, match="history_noise_std"):
-        refine_main(["--latents", str(npz_path), "--history-noise-std", "nan"])
+        refine_main(
+            [
+                "--checkpoint",
+                str(missing_file),
+                "--latents",
+                str(missing_file),
+                "--history-noise-std",
+                "nan",
+            ]
+        )
     with pytest.raises(ValueError, match="history_noise_std"):
-        eval_hm3d_main(["--history-noise-std", "-1"])
+        refine_main(["--history-noise-std", "nan"])
     with pytest.raises(ValueError, match="history_noise_std"):
-        rollout_main(["--history-noise-std", "inf"])
+        eval_hm3d_main(["--checkpoint", str(missing_file), "--history-noise-std", "-1"])
+    with pytest.raises(ValueError, match="history_noise_std"):
+        rollout_main(["--checkpoint", str(missing_file), "--history-noise-std", "inf"])
