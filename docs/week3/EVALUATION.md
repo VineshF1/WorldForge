@@ -584,4 +584,173 @@ no `depth.npy`, `depth.png`, or `normals.png` were created.
 - Official HM3D `val`: not downloaded; held-out evidence uses the recorded
   minival subset (`ep_1022`-`ep_1030`).
 - Median `refine_ms` and total evaluation `elapsed_ms`: not emitted by the
-  current `models.dit.eval_hm3d` CLI.
+  Day 16 `models.dit.eval_hm3d` CLI; median/elapsed telemetry was added in PR
+  #59 and is recorded in the Day 17 verification below.
+
+## Day 17 - 2026-12-26 - Selected sampler verification on RTX 4060
+
+### Selection and checkpoint identity
+
+- **Selected path:** 8-step DDIM fallback. The Day 16 sweep rejected steps
+  4, 3, and 2 against the quality gate, so 8 steps remain selected. No
+  consistency-distillation code or checkpoint was present on `main` at
+  verification time (`b777ee8`); Pavan's Day 17 default reconciliation was not
+  yet merged (`models/dit/refine.py` still defaults to 10 while eval/rollout/
+  action-loop/backend default to 8). Model code was not modified here.
+- **Checkpoint:** local gitignored `models/checkpoints/dit_hm3d.pt`,
+  `88,881,074` bytes, SHA256
+  `554bd9e975ed1affcc6c569661e6659bfa645e971d48a139cbf965fd76bab9be`,
+  `step=5000`, `seed=42`, `episodes=21`, config
+  `{'in_channels': 4, 'latent_size': 16, 'patch_size': 2, 'context_frames': 4, 'max_context_frames': 16, 'num_actions': 8, 'hidden_dim': 256, 'depth': 6, 'num_heads': 8, 'mlp_ratio': 4.0, 'dropout': 0.0, 'prediction_type': 'epsilon'}`
+- **Host / packages:** WSL2 Ubuntu 22.04, conda `worldforge311`, Python
+  `3.11.18`, `torch 2.4.1+cu121`, `torchvision 0.19.1+cu121`,
+  `transformers 4.57.6`, `torch.cuda.is_available() = True`, NVIDIA GeForce
+  RTX 4060 Laptop GPU (`8188 MiB`).
+- **Split:** recorded minival held-out subset `val` (`ep_1022`-`ep_1030`,
+  9 episodes, 504 windows); no held-out data used for training.
+
+### Commands
+
+```bash
+conda activate worldforge311
+python -m models.dit.checkpoint \
+  --checkpoint models/checkpoints/dit_hm3d.pt \
+  --latents dataset/processed/latents/ep_1022.npz \
+  --device cuda --seed 42
+python -m models.dit.eval_hm3d \
+  --checkpoint models/checkpoints/dit_hm3d.pt \
+  --split val --batch-size 16 --eval-refine-samples 9 \
+  --steps 8 --device cuda --seed 42
+python -m models.dit.rollout_eval \
+  --checkpoint models/checkpoints/dit_hm3d.pt \
+  --rollout-horizons 30 100 \
+  --split val --steps 8 --device cuda --seed 42
+```
+
+### Verbatim output
+
+Checkpoint reload and CUDA identity:
+
+```text
+NVIDIA GeForce RTX 4060 Laptop GPU, 0 MiB, 8188 MiB, 0 %
+python 3.11.18
+torch 2.4.1+cu121
+torchvision 0.19.1+cu121
+transformers 4.57.6
+cuda_available True
+device NVIDIA GeForce RTX 4060 Laptop GPU
+-rwxrwxrwx 1 root root 88881074 Dec 23 08:36 models/checkpoints/dit_hm3d.pt
+554bd9e975ed1affcc6c569661e6659bfa645e971d48a139cbf965fd76bab9be  models/checkpoints/dit_hm3d.pt
+Checkpoint: models/checkpoints/dit_hm3d.pt (88,881,074 bytes)
+Metadata: step=5000, seed=42, episodes=21
+Config: {'in_channels': 4, 'latent_size': 16, 'patch_size': 2, 'context_frames': 4, 'max_context_frames': 16, 'num_actions': 8, 'hidden_dim': 256, 'depth': 6, 'num_heads': 8, 'mlp_ratio': 4.0, 'dropout': 0.0, 'prediction_type': 'epsilon'}
+Reload check: exact_match=True, eval_shape=(1, 4, 16, 16), eval_mean=0.004321
+Action swap (3 vs 4): out_a_mean=0.004321, out_b_mean=0.017081, max_abs_diff=0.160766, mean_abs_diff=0.043111, l2_diff=1.767613
+```
+
+Held-out 8-step evaluation:
+
+```text
+Checkpoint: models/checkpoints/dit_hm3d.pt (step=5000, train_episodes=21)
+Held-out split=val: episodes=9, windows=504, device=cuda:0
+Held-out diffusion MSE loss: mean=0.147739, std=0.241669 (1.49s)
+Masked hole refinement (9 samples, hole_fraction=25.00%, steps=8): dit_refine_mean=108.32 ms | dit_refine_median=91.49 ms | total_elapsed=8613.94 ms
+Full vs VAE-decoded target: PSNR=19.2619 dB | SSIM=0.695431
+Hole vs VAE-decoded target: PSNR=13.8064 dB | SSIM=0.220720
+Full vs raw HM3D frame:     PSNR=18.5917 dB | SSIM=0.584808
+Hole vs raw HM3D frame:     PSNR=13.6508 dB | SSIM=0.213507
+```
+
+30/100-step rollout:
+
+```text
+Checkpoint: models/checkpoints/dit_hm3d.pt (step=5000, host=DESKTOP-OUTK604, device=cuda:0)
+Split=val (9 eps), start_idx=3, steps=8, post_gt_policy=repeat_last, seed=42 (110.23s)
+[H=30] grounded_steps=30 unsupervised=0 executed_steps=8 | latent_mse=1.845455±0.516533 | drift=1.860918±0.434118
+      vs VAE: full=(10.92 dB, 0.0909) | 25%-region=(11.15 dB, 0.1062)
+      vs RAW: full=(10.86 dB, 0.0874) | 25%-region=(11.11 dB, 0.1032)
+[H=100] grounded_steps=56 unsupervised=44 executed_steps=8 | latent_mse=2.288544±0.409806 | drift=2.958550±0.696026
+      vs VAE: full=(9.45 dB, 0.0574) | 25%-region=(9.65 dB, 0.0693)
+      vs RAW: full=(9.40 dB, 0.0551) | 25%-region=(9.61 dB, 0.0672)
+```
+
+### Reproducibility and quality delta
+
+| Metric (checkpoint `dit_hm3d.pt`, step 5000, 8 steps, seed 42) | Day 16 | Day 17 | Delta |
+|---|---:|---:|---:|
+| Held-out diffusion MSE mean | 0.147739 | 0.147739 | 0.000000 |
+| Held-out diffusion MSE std | 0.241669 | 0.241669 | 0.000000 |
+| Full vs VAE PSNR / SSIM | 19.2619 dB / 0.695431 | 19.2619 dB / 0.695431 | 0.0000 dB / 0.000000 |
+| Hole vs VAE PSNR / SSIM | 13.8064 dB / 0.220720 | 13.8064 dB / 0.220720 | 0.0000 dB / 0.000000 |
+| Full vs raw PSNR / SSIM | 18.5917 dB / 0.584808 | 18.5917 dB / 0.584808 | 0.0000 dB / 0.000000 |
+| Hole vs raw PSNR / SSIM | 13.6508 dB / 0.213507 | 13.6508 dB / 0.213507 | 0.0000 dB / 0.000000 |
+| H=30 latent MSE / drift | 1.845455 / 1.860918 | 1.845455 / 1.860918 | 0.000000 / 0.000000 |
+| H=100 latent MSE / drift | 2.288544 / 2.958550 | 2.288544 / 2.958550 | 0.000000 / 0.000000 |
+
+Quality metrics reproduce Day 16 exactly. Latency varied between runs:
+eval `dit_refine_mean=108.32 ms`, median `91.49 ms`, total
+`8613.94 ms`; rollout elapsed `110.23s` (Day 15 recorded `105.69s`). For the
+100-step horizon, 56 steps stay grounded on recorded frames and 44 steps are
+unsupervised; no ground-truth metrics are claimed where none exists beyond the
+grounded frames. Reload check `exact_match=True`.
+
+### Verification and artifact checks
+
+```text
+$ python -m pytest models/dit/tests -q
+32 passed in 40.59s
+
+$ ruff check models
+All checks passed!
+
+$ git check-ignore -v models/checkpoints/dit_hm3d.pt dataset/processed/latents/ep_1022.npz
+.gitignore:26:models/checkpoints/	models/checkpoints/dit_hm3d.pt
+.gitignore:24:dataset/processed/latents/	dataset/processed/latents/ep_1022.npz
+
+$ git ls-files models/checkpoints dataset/processed/latents
+(empty)
+
+$ git status --short
+ M docs/week3/EVALUATION.md
+```
+
+### Blockers / not measured
+
+- Consistency distillation was not run: no distillation training code or
+  `dit_hm3d_cd.pt` checkpoint was available on `main` at verification time.
+- Pavan's Day 17 step-default reconciliation is not on `main`: `refine_latents`
+  still defaults to `10` while eval/rollout/action-loop/backend default to `8`;
+  model code was left untouched per the Day 17 constraint.
+
+## Day 17 follow-up - 2026-12-26 - Depth quality re-test, production DA3 loader and V2 sign-bug ownership
+
+Full evidence is in `team/week3/depth-quality-test.md` (outside the repo); scratch outputs are under gitignored `backend/uploads/depth_quality/retest/`.
+
+### Quality re-test verdict (all 600 HM3D frames, RTX 4060)
+
+- **Review confirmed:** V2 Small's raw HF-pipeline depth is direction-inverted (`599/600` negative slope, mean raw rho `-0.9300`; production `depth.run()` saved `depth.npy` rho `-0.8725`, near-quartile mean `0.7774` > far-quartile `0.1233`).
+- After sign-correcting V2 (`-raw` only), V2 delta1/AbsRel stay `0.7726/0.2085`; corrected rho becomes `0.9300` (aligned `0.9307`), slightly above DA3 raw rho `0.8860..0.9160`.
+- **DA3METRIC-LARGE** wins the scale-shift-aligned error metrics decisively: delta1 `0.9437` vs `0.7726`, AbsRel `0.0721` vs `0.2085`, better on all `10/10` episodes, paired 95% CIs exclude 0 (`delta1 +0.1711 [+0.1584,+0.1840]`, `AbsRel -0.1365 [-0.1490,-0.1246]`), frame wins `90.7%/93.0%`.
+- **Final verdict: `DA3METRIC-LARGE` on the RTX 4060** (GPU median latency `122.6 ms` vs V2 `121.8 ms`, peak VRAM `2082.6/2286.0 MB`, fits the 4060). V2 Small is only the fallback (its sign fix is merged via PR #60; verified below). CPU fallback is out of scope per team direction (production/testing is 4060-only).
+
+### High-resolution probe and production implementation (merged via PR #60)
+
+- DA3 `process_res` is an inference option (default `504`): on the 1280x960 sample, `1288` -> `966x1288` (720p-class, `664 ms`, peak reserved `4880 MB`), `1456` -> `1092x1456` (`922 ms`, `5688 MB`), `1932` -> `1456x1932` (1080p-class, `2796 ms`, `8472 MB` reserved vs `8188 MiB` nominal - borderline). Safe default target is `1280` (`process_res=1288`); `WORLDFORGE_DEPTH_TARGET_LONG_SIDE=1920` selects 1080p-class with automatic OOM step-down.
+- Vinesh implemented these production changes in PR #60 (`20421a2`, merged to `main` at `30ec572`): `reconstruction/depth.py` (DA3 loader/adapter, `round_process_res`, 80% OOM step-down ladder to 504, CLI `--process-res`/`--target-long-side`, V2 Small sign flip), `reconstruction/benchmark_depth.py` (shared loader), `backend/app/config.py` (`depth_model_id=depth-anything/DA3METRIC-LARGE`, `depth_device=cuda`, `depth_target_long_side=1280`), `backend/app/scenes.py` (upload path uses configured model/device/target), `requirements/reconstruction.txt` (pinned to tested `torch==2.4.1+cu121`, `transformers==4.57.6`, `depth-anything-3==0.1.1`, `addict==2.4.0`), and `backend/tests/test_depth.py` tests. Bhargav's parallel local implementation was superseded by PR #60 and dropped after fast-forwarding `Bhargav` to `main`; only this evaluation-doc change remains.
+- Pre-merge probe `POST /api/scenes` on CUDA: default target `1280` -> HTTP `200`, `scene_ready=true`, depth `966x1288`, forward `1.603 s`, request total `24.957 s`; target `1920` -> HTTP `200`, `scene_ready=true`, depth `1456x1932`, forward `3.246 s`, request total `20.131 s`. Both produced finite normalized depth, unit-length normals and `layered_mesh` artifacts. Post-merge re-run is recorded below.
+
+### V2 sign-bug ownership and resolution (for Vinesh)
+
+- The bug was in Vinesh's production depth code: `reconstruction/depth.py` was created/modified by Vinesh (`bf1b278`, `42df9fb`, `c826350`) and never flipped V2's inverted HF-pipeline output.
+- Bhargav's side produced the re-test evidence and scratch `-raw` fix validation (`rho +0.8725`, near `0.2226` < far `0.8767`, scene ready).
+- **Resolved in PR #60** (`20421a2`, merged `30ec572`): `_v2_small_needs_flip` negates V2 Small's raw HF output before `normalize_depth`, with regression tests; DA3 output is left unflipped. Post-merge verification below confirms positive rho and near < far on the production path.
+
+### Post-merge verification on `main` (2026-12-26)
+
+- `main` at `d2f5be2` includes PR #60 (Vinesh: DA3 loader/CUDA/process_res, V2 sign flip, selectable DiT step config), PR #62 (Omkar: UI telemetry checks), and PR #61 (Pavan: history-noise stabilization, CLI validation, observed-latent preservation; `models/dit/history_noise.py` + tests). `Bhargav` was fast-forwarded to `d2f5be2`; redundant local DA3 edits dropped; `git status --short` shows only `M docs/week3/EVALUATION.md`.
+- Tests: `python -m pytest backend/tests models/dit/tests -q` -> `214 passed, 1 warning in 41.09s` (WSL `worldforge311`, Python `3.11.18`, `torch 2.4.1+cu121`, `transformers 4.57.6`, RTX 4060).
+- Post-merge production `POST /api/scenes` upload-to-scene (real DA3METRIC-LARGE on CUDA, `retest/retest_prod_upload.py`):
+  - default target `1280`: HTTP `200`, `scene_ready=true`, `depth_shape=966x1288`, `depth_process_res=1288`, finite `0..1`, normals decoded length `1.000015..1.001859`, forward `1.813 s`, request total `24.487 s` (`retest/prod_upload_merged_720.json`).
+  - target `1920`: HTTP `200`, `scene_ready=true`, `depth_shape=1456x1932`, `depth_process_res=1932`, finite `0..1`, normals decoded length `0.997367..1.002227`, forward `3.594 s`, request total `28.432 s` (`retest/prod_upload_merged_1080.json`).
+- Post-merge V2 production check (`retest/verify_merged_v2.py`, `depth.run()` on HM3D `ep_1001/000000`, `device="cuda"`): saved `depth.npy` shape `128x128`, rho vs GT **`+0.871402`**, fitted slope **`+0.332967`**, near-quartile saved mean **`0.223265`** < far-quartile **`0.875746`** (`retest/merged_v2_check.json`). V2 sign bug is fixed on `main`.
+- Remaining blocker: consistency distillation is still absent on `main` (no distillation code or `dit_hm3d_cd.pt` checkpoint); Pavan's merged PR #61 is history-noise stabilization, not distillation. `models/dit/refine.py` callable default `num_inference_steps` is still `10` while its CLI and eval/backend defaults are `8`.
