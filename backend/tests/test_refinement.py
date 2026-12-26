@@ -143,6 +143,71 @@ def test_invalid_hole_mask_and_inputs_rejected(tmp_path):
         refiner.refine(frame.astype(np.float32), "NONE")
 
 
+def test_history_noise_std_setting_is_validated_and_stored():
+    assert HoleRefiner().history_noise_std == 0.0
+
+    refiner = HoleRefiner(num_inference_steps=4, history_noise_std=0.05)
+
+    assert refiner.num_inference_steps == 4
+    assert refiner.history_noise_std == 0.05
+    assert HoleRefiner(history_noise_std=1).history_noise_std == 1.0
+
+    with pytest.raises(TypeError):
+        HoleRefiner(history_noise_std=True)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        HoleRefiner(history_noise_std="0.1")  # type: ignore[arg-type]
+    for bad in (-0.01, float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError):
+            HoleRefiner(history_noise_std=bad)
+
+
+def test_env_step_override_reaches_executed_refinement_and_metadata(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from backend.app.config import get_settings
+
+    monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "3")
+    monkeypatch.setenv("WORLDFORGE_HISTORY_NOISE_STD", "0.05")
+    get_settings.cache_clear()
+    try:
+        settings = get_settings()
+    finally:
+        get_settings.cache_clear()
+
+    calls: list[dict[str, object]] = []
+
+    def fake_refine(model, context, action, hole_mask, **kwargs):
+        calls.append(kwargs)
+        return {
+            "refined_latent": kwargs["observed_latent"].clone(),
+            "elapsed_ms": 1.0,
+        }
+
+    def fake_decode(refined_latent, vae, *, hole_mask=None):
+        return {"frame": torch.zeros(3, 128, 128)}
+
+    api = {
+        "torch": torch,
+        "load_checkpoint": None,
+        "decode_refined_frame": fake_decode,
+        "refine_latents": fake_refine,
+        "SDVAE": object,
+    }
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", lambda: api)
+
+    refiner = HoleRefiner(
+        model=object(),
+        vae=_FakeVAE(),
+        num_inference_steps=settings.num_inference_steps,
+        history_noise_std=settings.history_noise_std,
+        seed=0,
+    )
+    result = refiner.refine(_frame_with_right_hole(), "TURN_LEFT")
+
+    assert calls[0]["num_inference_steps"] == 3
+    assert result.metadata["num_inference_steps"] == 3
+    assert refiner.history_noise_std == 0.05
+
+
 def test_model_unavailable_falls_back_with_unfilled_region_marked(tmp_path):
     frame = _frame_with_right_hole()
     refiner = HoleRefiner(checkpoint_path=tmp_path / "missing.pt")

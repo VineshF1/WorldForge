@@ -59,3 +59,14 @@ def test_gitignore_keeps_internal_docs_and_process_json():
     assert "docs/team/" in lines
     assert "dataset/processed/*.npz" in lines
     assert "dataset/processed/*.json" not in lines
+
+
+def test_reconstruction_requirements_pin_tested_4060_stack():
+    lines = (
+        ROOT / "requirements" / "reconstruction.txt"
+    ).read_text(encoding="utf-8").splitlines()
+    assert "--extra-index-url https://download.pytorch.org/whl/cu121" in lines
+    assert "torch==2.4.1+cu121" in lines
+    assert "transformers==4.57.6" in lines
+    assert "depth-anything-3==0.1.1" in lines
+    assert "addict==2.4.0" in lines

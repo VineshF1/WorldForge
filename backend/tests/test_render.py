@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+import backend.app.render as render_module
 from backend.app.actions import ActionQueue
 from backend.app.active_scene import get_active_scene_id, set_active_scene
 from backend.app.config import get_settings
@@ -265,6 +266,55 @@ def test_scene_track_is_used_when_active_and_dummy_falls_back(tmp_path, built_sc
 def test_build_scene_track_returns_none_for_missing_scene(tmp_path):
     assert build_scene_track(None, tmp_path, ActionQueue()) is None
     assert build_scene_track("d" * 32, tmp_path, ActionQueue()) is None
+
+
+def test_build_scene_track_passes_configured_dit_settings_to_refiner(
+    tmp_path, monkeypatch
+):
+    _build_scene_dir(tmp_path)
+    monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "3")
+    monkeypatch.setenv("WORLDFORGE_HISTORY_NOISE_STD", "0.05")
+    monkeypatch.delenv("WORLDFORGE_DIT_CHECKPOINT", raising=False)
+    get_settings.cache_clear()
+    captured: dict[str, object] = {}
+
+    class SpyRefiner:
+        def __init__(self, **kwargs: object) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(render_module, "HoleRefiner", SpyRefiner)
+    try:
+        track = build_scene_track(SCENE_ID, tmp_path, ActionQueue())
+    finally:
+        get_settings.cache_clear()
+
+    assert track is not None
+    assert captured == {
+        "checkpoint_path": None,
+        "num_inference_steps": 3,
+        "history_noise_std": 0.05,
+    }
+
+
+def test_live_scene_track_reports_configured_steps_in_frame_metadata(
+    tmp_path, monkeypatch
+):
+    _build_scene_dir(tmp_path)
+    monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "3")
+    monkeypatch.setenv("WORLDFORGE_HISTORY_NOISE_STD", "0.0")
+    monkeypatch.delenv("WORLDFORGE_DIT_CHECKPOINT", raising=False)
+    get_settings.cache_clear()
+    try:
+        track = build_scene_track(SCENE_ID, tmp_path, ActionQueue())
+        assert track is not None
+        asyncio.run(track.recv())
+        track.stop()
+    finally:
+        get_settings.cache_clear()
+
+    assert track.last_metadata is not None
+    assert track.last_metadata["num_inference_steps"] == 3
+    assert "history_noise_std" not in track.last_metadata
 
 
 @pytest.fixture()

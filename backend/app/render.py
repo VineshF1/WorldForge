@@ -559,7 +559,12 @@ def build_scene_track(
     if refiner is None:
         from .config import get_settings
 
-        refiner = HoleRefiner(checkpoint_path=get_settings().dit_checkpoint)
+        settings = get_settings()
+        refiner = HoleRefiner(
+            checkpoint_path=settings.dit_checkpoint,
+            num_inference_steps=settings.num_inference_steps,
+            history_noise_std=settings.history_noise_std,
+        )
     return SceneVideoTrack(
         geometry,
         queue,
