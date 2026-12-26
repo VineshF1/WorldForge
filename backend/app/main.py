@@ -19,9 +19,12 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     if settings.dit_checkpoint is not None:
         try:
-            await asyncio.to_thread(
-                HoleRefiner(checkpoint_path=settings.dit_checkpoint).preload
+            refiner = HoleRefiner(
+                checkpoint_path=settings.dit_checkpoint,
+                num_inference_steps=settings.num_inference_steps,
+                history_noise_std=settings.history_noise_std,
             )
+            await asyncio.to_thread(refiner.preload)
         except (ModelUnavailableError, ValueError):
             # Keep the observed-scene fallback available when the model cannot load.
             pass

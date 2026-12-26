@@ -133,10 +133,15 @@ _PREPARE_LOCK = threading.Lock()
 
 
 def _load_depth_model() -> object:
-    """Load the depth model lazily so base backend installs stay torch-free."""
+    """Load the configured depth model lazily so base backend stays torch-free."""
     from reconstruction import depth as depth_module
 
-    return depth_module.load_model(depth_module.MODEL_ID, device="cpu")
+    settings = get_settings()
+    return depth_module.load_model(
+        settings.depth_model_id,
+        device=settings.depth_device,
+        target_long_side=settings.depth_target_long_side,
+    )
 
 
 def _get_depth_model() -> object:
@@ -152,9 +157,14 @@ def _prepare_scene(scene_dir: Path) -> dict[str, object]:
     from reconstruction import depth as depth_module
     from reconstruction import scene as scene_module
 
-    # One upload at a time: the depth model and scene build are CPU-heavy.
+    # One upload at a time: the depth model and scene build are heavy.
     with _PREPARE_LOCK:
-        depth_module.run(scene_dir, model=_get_depth_model())
+        settings = get_settings()
+        depth_module.run(
+            scene_dir,
+            model=_get_depth_model(),
+            model_id=settings.depth_model_id,
+        )
         return scene_module.build_scene(scene_dir)
 
 

@@ -12,6 +12,7 @@ faked fill.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -110,6 +111,7 @@ class HoleRefiner:
         checkpoint_path: str | Path | None = None,
         device: str = "auto",
         num_inference_steps: int = 8,
+        history_noise_std: float = 0.0,
         seed: int = 42,
         model: Any | None = None,
         vae: Any | None = None,
@@ -118,6 +120,15 @@ class HoleRefiner:
             raise TypeError("num_inference_steps must be an integer")
         if num_inference_steps < 1:
             raise ValueError(f"num_inference_steps must be >= 1, got {num_inference_steps}")
+        if isinstance(history_noise_std, bool) or not isinstance(
+            history_noise_std, (int, float)
+        ):
+            raise TypeError("history_noise_std must be a number")
+        history_noise_std = float(history_noise_std)
+        if not math.isfinite(history_noise_std) or history_noise_std < 0.0:
+            raise ValueError(
+                f"history_noise_std must be finite and >= 0, got {history_noise_std}"
+            )
         if isinstance(seed, bool) or not isinstance(seed, int):
             raise TypeError("seed must be an integer")
         if (model is None) != (vae is None):
@@ -128,6 +139,7 @@ class HoleRefiner:
         self.checkpoint_path = Path(checkpoint_path) if checkpoint_path is not None else None
         self.device = device
         self.num_inference_steps = num_inference_steps
+        self.history_noise_std = history_noise_std
         self.seed = seed
         self._model = model
         self._vae = vae

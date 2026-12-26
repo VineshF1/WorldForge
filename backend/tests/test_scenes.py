@@ -5,11 +5,13 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+import backend.app.scenes as scenes_module
 from backend.app.active_scene import get_active_scene_id
 from backend.app.config import get_settings
 from backend.app.main import app
 
 MAX_BYTES = 15 * 1024 * 1024
+_REAL_LOAD_DEPTH_MODEL = scenes_module._load_depth_model
 
 
 def _image_bytes(
@@ -189,3 +191,66 @@ def test_upload_does_not_log_photo_bytes_or_paths(client, uploads_dir, caplog):
     assert str(uploads_dir) not in caplog.text
     assert "source.png" not in caplog.text
     assert scene_id not in caplog.text
+
+
+def test_scene_depth_loader_uses_configured_model_device_and_target(monkeypatch):
+    monkeypatch.setenv(
+        "WORLDFORGE_DEPTH_MODEL_ID", "depth-anything/DA3METRIC-LARGE"
+    )
+    monkeypatch.setenv("WORLDFORGE_DEPTH_DEVICE", "cuda:1")
+    monkeypatch.setenv("WORLDFORGE_DEPTH_TARGET_LONG_SIDE", "1920")
+    get_settings.cache_clear()
+    from reconstruction import depth as depth_module
+
+    seen: dict[str, object] = {}
+
+    def fake_load_model(model_id, device="cpu", **kwargs):
+        seen.update(model_id=model_id, device=device, kwargs=kwargs)
+        return "depth-model"
+
+    monkeypatch.setattr(depth_module, "load_model", fake_load_model)
+    monkeypatch.setattr(scenes_module, "_load_depth_model", _REAL_LOAD_DEPTH_MODEL)
+    monkeypatch.setattr(scenes_module, "_DEPTH_MODEL", None)
+
+    try:
+        assert scenes_module._get_depth_model() == "depth-model"
+    finally:
+        get_settings.cache_clear()
+
+    assert seen == {
+        "model_id": "depth-anything/DA3METRIC-LARGE",
+        "device": "cuda:1",
+        "kwargs": {"target_long_side": 1920},
+    }
+
+
+def test_prepare_scene_passes_configured_model_id_to_depth_run(tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        "WORLDFORGE_DEPTH_MODEL_ID", "depth-anything/DA3METRIC-LARGE"
+    )
+    get_settings.cache_clear()
+    import reconstruction.scene as scene_module
+    from reconstruction import depth as depth_module
+
+    seen: dict[str, object] = {}
+
+    def fake_run(scene_dir, model=None, model_id=depth_module.MODEL_ID, **kwargs):
+        seen.update(scene_dir=scene_dir, model=model, model_id=model_id)
+        return {}
+
+    monkeypatch.setattr(scenes_module, "_get_depth_model", lambda: "depth-model")
+    monkeypatch.setattr(depth_module, "run", fake_run)
+    monkeypatch.setattr(
+        scene_module, "build_scene", lambda scene_dir: {"ready": True}
+    )
+
+    try:
+        assert scenes_module._prepare_scene(tmp_path) == {"ready": True}
+    finally:
+        get_settings.cache_clear()
+
+    assert seen == {
+        "scene_dir": tmp_path,
+        "model": "depth-model",
+        "model_id": "depth-anything/DA3METRIC-LARGE",
+    }

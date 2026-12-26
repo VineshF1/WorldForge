@@ -241,7 +241,7 @@ All numbers below were measured on the Week 2 tree (2026-12-23) and recorded wit
 - One photo gives a room-scale scene; unphotographed areas are generated and labelled, and house-scale reconstruction is not demonstrated. Multi-photo pose estimation, video input, and long-run drift metrics are not measured.
 - `PICK_OBJECT` is an imagined action label only and has `0` HM3D navigation labels; AI2-THOR remains the pick-label source. No physics, object-state persistence, or robotics-simulator validity is claimed.
 - HM3D recordings use `habitat/hm3d-minival` (30 episodes, 1,800 frames, 10 scenes) locally and are not redistributed; the official HM3D `val` split was not downloaded. The local minival copy lacks semantic descriptors.
-- The 4060 CUDA test environment used `torch 2.4.1+cu121` and `transformers 4.57.6`, not the `requirements/reconstruction.txt` pins (`torch==2.15.0`, `transformers==5.27.1`).
+- The 4060 CUDA test environment used `torch 2.4.1+cu121` and `transformers 4.57.6`, now pinned in `requirements/reconstruction.txt` (with the PyTorch `cu121` index).
 - No TURN server or automatic WebRTC reconnection; local connectivity is required. The validated browser is Chrome; responsive layout at 1280×720/900/1080 was not measured in Week 2.
 - CI covers backend lint/tests and frontend build/tests only; model, dataset, and evaluation suites are not run in CI and must be run locally.
 

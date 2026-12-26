@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,6 +18,13 @@ class Settings(BaseSettings):
     port: int = 8000
     uploads_dir: Path = Path("backend/uploads")
     dit_checkpoint: Path | None = None
+    # Safe defaults as of Day 17; Day 19 sets the measured few-step/noise values.
+    num_inference_steps: int = Field(default=8, ge=1)
+    history_noise_std: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    # Depth path: RTX 4060 CUDA deployment (Week 3 Day 17 GO, GPU-only).
+    depth_model_id: str = "depth-anything/DA3METRIC-LARGE"
+    depth_device: str = "cuda"
+    depth_target_long_side: int = Field(default=1280, ge=1)
 
 
 @lru_cache

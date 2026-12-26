@@ -8,9 +8,10 @@ and normals.png are never touched.
 
 Depth Anything 3 ids (for example depth-anything/DA3-SMALL,
 depth-anything/DA3MONO-LARGE, depth-anything/DA3METRIC-LARGE) load through the
-optional ``depth-anything-3`` package, imported lazily here and not added to
-requirements. No ``trust_remote_code`` is used; a missing package or failed
-model records an error entry and the rest of the run continues.
+shared optional ``depth-anything-3`` loader in ``reconstruction.depth``
+(pinned in requirements/reconstruction.txt). No ``trust_remote_code`` is used;
+a missing package or failed model records an error entry and the rest of the
+run continues.
 
 Run on the WSL CUDA host (Bhargav's RTX 4060) from the repo root:
   python -m reconstruction.benchmark_depth --scene-dir backend/uploads/sample \
@@ -30,7 +31,15 @@ from pathlib import Path
 
 from PIL import Image
 
-from .depth import MODEL_ID, depth_to_array, find_source, load_model, normalize_depth
+from .depth import (
+    MODEL_ID,
+    depth_to_array,
+    find_source,
+    is_da3_model,
+    load_da3_model,
+    load_model,
+    normalize_depth,
+)
 
 DEFAULT_MODELS = (
     MODEL_ID,
@@ -79,51 +88,8 @@ def _cuda_target(torch, device: str):
         return None
 
 
-def is_da3_model(model_id: str) -> bool:
-    """Load recognition by id prefix; licence approval is a separate gate."""
-    return model_id.strip().lower().startswith("depth-anything/da3")
-
-
-def _da3_device(device: str) -> str:
-    normalized = device.strip().lower()
-    if normalized in ("", "cpu"):
-        return "cpu"
-    if normalized == "gpu":
-        return "cuda"
-    if normalized.startswith("gpu:"):
-        return "cuda:" + normalized.split(":", 1)[1]
-    return normalized
-
-
-class _Da3Adapter:
-    """Adapt DepthAnything3.inference(...) to the depth pipeline call shape."""
-
-    def __init__(self, model: object) -> None:
-        self._model = model
-
-    def __call__(self, image: Image.Image) -> dict[str, object]:
-        prediction = self._model.inference([image])  # type: ignore[attr-defined]
-        depth = getattr(prediction, "depth", None)
-        if depth is None:
-            raise RuntimeError("Depth Anything 3 prediction has no depth map")
-        return {"predicted_depth": depth}
-
-
-def load_da3_model(model_id: str, device: str = "cpu") -> _Da3Adapter:
-    """Load a DA3 candidate via the optional package; never trust remote code."""
-    try:
-        from depth_anything_3.api import DepthAnything3
-    except ImportError as exc:
-        raise RuntimeError(
-            f"{model_id} requires the optional 'depth-anything-3' package "
-            f"(not in requirements; install only after approval): {exc}"
-        ) from exc
-    model = DepthAnything3.from_pretrained(model_id)
-    model = model.to(device=_da3_device(device))
-    return _Da3Adapter(model)
-
-
 def load_depth_model(model_id: str, device: str = "cpu") -> object:
+    """Route benchmark ids through the shared production loader."""
     if is_da3_model(model_id):
         return load_da3_model(model_id, device)
     return load_model(model_id, device=device)

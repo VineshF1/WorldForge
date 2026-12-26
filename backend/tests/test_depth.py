@@ -1,4 +1,7 @@
+import inspect
 import json
+import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -7,6 +10,7 @@ from PIL import Image
 
 from reconstruction import depth as depth_mod
 from reconstruction.depth import (
+    DA3_MODEL_ID,
     MODEL_ID,
     MODEL_LICENSE,
     find_source,
@@ -37,6 +41,12 @@ def _ramp(height: int = 48, width: int = 64) -> np.ndarray:
     return np.tile(row, (height, 1))
 
 
+def _inverse_ramp(height: int = 48, width: int = 64) -> np.ndarray:
+    """V2 HF pipeline convention: larger values are closer, not farther."""
+    row = np.linspace(10.0, 0.0, width, dtype=np.float32)
+    return np.tile(row, (height, 1))
+
+
 def test_find_source_accepts_png_and_jpg(tmp_path):
     png_dir = tmp_path / "png"
     png_dir.mkdir()
@@ -52,6 +62,18 @@ def test_find_source_accepts_png_and_jpg(tmp_path):
 def test_find_source_missing_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         find_source(tmp_path)
+
+
+def test_v2_small_is_fallback_and_da3_metric_large_is_go_candidate():
+    # Week 3 Day 17 GO: production default is DA3METRIC-LARGE on CUDA (config);
+    # reconstruction.depth keeps V2 Small as its fallback/CLI default.
+    assert MODEL_ID == "depth-anything/Depth-Anything-V2-Small-hf"
+    assert DA3_MODEL_ID == "depth-anything/DA3METRIC-LARGE"
+    assert MODEL_LICENSE == "Apache-2.0"
+    load_default = inspect.signature(depth_mod.load_model).parameters["model_id"].default
+    run_default = inspect.signature(depth_mod.run).parameters["model_id"].default
+    assert load_default == MODEL_ID
+    assert run_default == MODEL_ID
 
 
 def test_normalize_depth_scales_and_handles_flat_map():
@@ -137,6 +159,37 @@ def test_run_accepts_the_pipeline_depth_image(tmp_path):
     assert (scene_dir / "depth.png").is_file()
 
 
+def test_run_flips_v2_small_inverse_depth_to_larger_farther(tmp_path):
+    scene_dir = tmp_path / "scene_v2_flip"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    raw = _inverse_ramp()
+    model = FakeDepthModel({"predicted_depth": raw})
+
+    result = run(scene_dir, model=model, model_id=MODEL_ID)
+
+    saved = np.load(scene_dir / "depth.npy")
+    assert result["depth_raw_min"] == pytest.approx(-10.0)
+    assert result["depth_raw_max"] == pytest.approx(0.0)
+    assert saved[0, 0] == pytest.approx(0.0)
+    assert saved[0, -1] == pytest.approx(1.0)
+    assert np.all(np.diff(saved[0]) > 0)
+
+
+def test_run_keeps_da3_positive_depth_unflipped(tmp_path):
+    scene_dir = tmp_path / "scene_da3_sign"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    model = FakeDepthModel({"predicted_depth": _ramp()})
+
+    run(scene_dir, model=model, model_id=DA3_MODEL_ID)
+
+    saved = np.load(scene_dir / "depth.npy")
+    assert saved[0, 0] == pytest.approx(0.0)
+    assert saved[0, -1] == pytest.approx(1.0)
+    assert np.all(np.diff(saved[0]) > 0)
+
+
 def test_run_without_source_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         run(tmp_path / "missing", model=FakeDepthModel(_ramp()))
@@ -191,3 +244,146 @@ def test_cli_device_flag_reaches_load_model(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
 
     assert seen == {"model_id": "some/model", "device": "cuda"}
+
+
+def test_round_process_res_rounds_up_to_multiple_of_14():
+    assert depth_mod.round_process_res(504) == 504
+    assert depth_mod.round_process_res(505) == 518
+    assert depth_mod.round_process_res(1280) == 1288
+    assert depth_mod.round_process_res(1288) == 1288
+    with pytest.raises(ValueError):
+        depth_mod.round_process_res(0)
+    with pytest.raises(TypeError):
+        depth_mod.round_process_res(True)
+
+
+def test_process_res_ladder_steps_down_20_percent_to_504_floor():
+    assert depth_mod._process_res_ladder(1288) == [1288, 1022, 812, 644, 504]
+
+
+class FakeDa3InferenceModel:
+    def __init__(self, fail_res: set[int] | None = None) -> None:
+        self.fail_res = fail_res or set()
+        self.process_res: list[int | None] = []
+
+    def inference(self, images, **kwargs):
+        res = kwargs.get("process_res")
+        self.process_res.append(res)
+        if res in self.fail_res:
+            raise RuntimeError("CUDA out of memory")
+        return types.SimpleNamespace(depth=np.ones((1, 4, 4), dtype=np.float32))
+
+
+def test_da3_adapter_steps_down_on_cuda_oom():
+    model = FakeDa3InferenceModel(fail_res={1288})
+    adapter = depth_mod._Da3Adapter(model, target_long_side=1280, device="cuda")
+
+    output = adapter(Image.new("RGB", (32, 24)))
+
+    assert output["predicted_depth"].shape == (1, 4, 4)
+    assert model.process_res == [1288, 1022]
+    assert adapter.process_res == 1022
+
+
+def test_da3_adapter_explicit_process_res_never_steps_down():
+    model = FakeDa3InferenceModel(fail_res={1008})
+    adapter = depth_mod._Da3Adapter(model, process_res=1008, device="cuda")
+
+    with pytest.raises(RuntimeError, match="out of memory"):
+        adapter(Image.new("RGB", (32, 24)))
+
+    assert model.process_res == [1008]
+    assert adapter.process_res == 1008
+
+
+def test_da3_adapter_cpu_does_not_step_down_on_oom():
+    model = FakeDa3InferenceModel(fail_res={1288})
+    adapter = depth_mod._Da3Adapter(model, target_long_side=1280, device="cpu")
+
+    with pytest.raises(RuntimeError, match="out of memory"):
+        adapter(Image.new("RGB", (32, 24)))
+
+    assert model.process_res == [1288]
+
+
+def test_load_model_routes_da3_with_device_and_target(monkeypatch):
+    seen: dict[str, object] = {}
+
+    class FakeDa3Model:
+        def to(self, device=None):
+            seen["device"] = device
+            return self
+
+    class FakeDA3:
+        @classmethod
+        def from_pretrained(cls, model_id):
+            seen["model_id"] = model_id
+            return FakeDa3Model()
+
+    fake_api = types.ModuleType("depth_anything_3.api")
+    fake_api.DepthAnything3 = FakeDA3
+    fake_pkg = types.ModuleType("depth_anything_3")
+    fake_pkg.__path__ = []
+    fake_pkg.api = fake_api
+    monkeypatch.setitem(sys.modules, "depth_anything_3", fake_pkg)
+    monkeypatch.setitem(sys.modules, "depth_anything_3.api", fake_api)
+
+    model = depth_mod.load_model(
+        DA3_MODEL_ID,
+        device="cuda:1",
+        target_long_side=1280,
+    )
+
+    assert seen == {"model_id": DA3_MODEL_ID, "device": "cuda:1"}
+    assert isinstance(model, depth_mod._Da3Adapter)
+    assert model.device == "cuda:1"
+    assert model.target_long_side == 1280
+    assert model.process_res == 1288
+
+
+def test_load_da3_model_missing_package_has_clear_error(monkeypatch):
+    monkeypatch.setitem(sys.modules, "depth_anything_3", None)
+    monkeypatch.setitem(sys.modules, "depth_anything_3.api", None)
+
+    with pytest.raises(RuntimeError, match="depth-anything-3"):
+        depth_mod.load_da3_model(DA3_MODEL_ID, device="cuda")
+
+
+def test_cli_target_long_side_reaches_load_model(tmp_path, monkeypatch, capsys):
+    scene_dir = tmp_path / "scene_da3_cli"
+    scene_dir.mkdir()
+    _photo(scene_dir / "source.png")
+    seen: dict[str, object] = {}
+
+    def fake_load(model_id=MODEL_ID, device="cpu", **kwargs):
+        seen["model_id"] = model_id
+        seen["device"] = device
+        seen["kwargs"] = kwargs
+        return FakeDepthModel(_ramp())
+
+    monkeypatch.setattr(depth_mod, "load_model", fake_load)
+
+    assert (
+        depth_mod.main(
+            [
+                "--scene-dir",
+                str(scene_dir),
+                "--model-id",
+                DA3_MODEL_ID,
+                "--device",
+                "cuda",
+                "--target-long-side",
+                "1280",
+            ]
+        )
+        == 0
+    )
+
+    payload = json.loads(capsys.readouterr().out)
+    assert seen == {
+        "model_id": DA3_MODEL_ID,
+        "device": "cuda",
+        "kwargs": {"target_long_side": 1280},
+    }
+    assert payload["depth_process_res"] == 1288
+    assert payload["depth_target_long_side"] == 1280
