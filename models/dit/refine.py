@@ -26,6 +26,11 @@ import torch.nn.functional as F
 from PIL import Image
 
 from models.dit.checkpoint import load_checkpoint
+from models.dit.history_noise import (
+    DEFAULT_HISTORY_NOISE_STD,
+    apply_history_noise,
+    validate_history_noise_std,
+)
 from models.dit.model import ActionConditionedDiT
 from models.dit.smoke import DEFAULT_NUM_TIMESTEPS
 from models.vae.latent_io import REQUIRED_KEYS, load_latents
@@ -108,10 +113,12 @@ def refine_latents(
     renderer_metadata: dict[str, Any] | None = None,
     num_inference_steps: int = 10,
     seed: int = 42,
+    history_noise_std: float = DEFAULT_HISTORY_NOISE_STD,
 ) -> dict[str, Any]:
     """Synthesize unobserved hole regions while preserving observed latents verbatim."""
     if num_inference_steps < 1:
         raise ValueError(f"num_inference_steps must be >= 1, got {num_inference_steps}")
+    noise_std = validate_history_noise_std(history_noise_std)
 
     model.eval()
     device = next(model.parameters()).device
@@ -146,6 +153,9 @@ def refine_latents(
         if not torch.isfinite(obs).all():
             raise ValueError("observed_latent must not contain NaN or Inf values")
         obs = obs.to(device=device, dtype=torch.float32)
+
+    hist_gen = torch.Generator(device="cpu").manual_seed(seed + 10_000)
+    ctx_in = apply_history_noise(ctx_in, noise_std, generator=hist_gen)
 
     mask_4d = downsample_hole_mask(hole_mask, latent_size=latent_size).to(device=device)
     if mask_4d.shape[0] == 1 and bsz > 1:
@@ -213,6 +223,7 @@ def refine_latents(
     meta["hole_fraction"] = float(out_mask.to(torch.float32).mean().item())
     meta["num_inference_steps"] = num_inference_steps
     meta["seed"] = seed
+    meta["history_noise_std"] = noise_std
 
     return {
         "refined_latent": refined,
@@ -280,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--steps", type=int, default=8)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--action", type=int, default=3)
+    parser.add_argument("--history-noise-std", type=float, default=DEFAULT_HISTORY_NOISE_STD)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--decode", action="store_true")
     parser.add_argument(
@@ -288,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("models/vae/outputs/refine_preview.png"),
     )
     args = parser.parse_args(argv)
+    validate_history_noise_std(args.history_noise_std)
 
     raw = load_latents(args.latents)
     assert set(raw.keys()) == set(REQUIRED_KEYS)
@@ -312,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
         renderer_metadata={"render_size": [512, 512], "source_episode": ep.episode_id},
         num_inference_steps=args.steps,
         seed=args.seed,
+        history_noise_std=args.history_noise_std,
     )
 
     refined = result["refined_latent"]
