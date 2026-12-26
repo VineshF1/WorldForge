@@ -77,6 +77,21 @@ describe('parseFrameMetadata', () => {
     expect(parsed?.generated.label).toBe(baseMessage.generated.label)
   })
 
+  it('accepts refinement duration when num_inference_steps is missing', () => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({
+        ...baseMessage,
+        num_inference_steps: undefined,
+        refine_ms: 1649.5,
+      }),
+    )
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('num_inference_steps')
+    expect(parsed?.refine_ms).toBe(1649.5)
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
+
   it('preserves a null refine duration', () => {
     const parsed = parseFrameMetadata(
       JSON.stringify({ ...baseMessage, refine_ms: null }),
