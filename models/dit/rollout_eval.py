@@ -38,6 +38,10 @@ from models.dit.eval_hm3d import (
     compute_hole_metrics,
     load_split_episode_ids,
 )
+from models.dit.history_noise import (
+    DEFAULT_HISTORY_NOISE_STD,
+    validate_history_noise_std,
+)
 from models.dit.refine import decode_refined_frame, refine_latents
 from models.vae.metrics import psnr, ssim
 from models.vae.sdvae import SDVAE
@@ -56,6 +60,7 @@ def _rollout_episode(
     vae: SDVAE,
     raw_dir: Path,
     decode_every: int,
+    history_noise_std: float = DEFAULT_HISTORY_NOISE_STD,
 ) -> dict[str, Any]:
     """Run one open-loop rollout of length ``horizon`` on ``episode``."""
     device = next(model.parameters()).device
@@ -99,6 +104,7 @@ def _rollout_episode(
             observed_latent=ctx[-1],
             num_inference_steps=num_inference_steps,
             seed=seed + step_idx,
+            history_noise_std=history_noise_std,
         )
         pred = ref["refined_latent"]
         executed_steps = int(ref["renderer_metadata"]["num_inference_steps"])
@@ -190,8 +196,10 @@ def evaluate_rollouts(
     device: str = "auto",
     seed: int = 42,
     vae: SDVAE | None = None,
+    history_noise_std: float = DEFAULT_HISTORY_NOISE_STD,
 ) -> dict[str, Any]:
     """Run deterministic open-loop rollouts across ``split`` for each horizon in ``horizons``."""
+    noise_std = validate_history_noise_std(history_noise_std)
     episode_ids = load_split_episode_ids(split_path, split=split)
     if max_episodes is not None:
         episode_ids = episode_ids[:max_episodes]
@@ -221,6 +229,7 @@ def evaluate_rollouts(
                 vae=vae_instance,
                 raw_dir=raw_dir,
                 decode_every=max(1, decode_every),
+                history_noise_std=noise_std,
             )
             for ep_idx, ep in enumerate(episodes)
         ]
@@ -273,6 +282,7 @@ def evaluate_rollouts(
         "start_index": model.config.context_frames - 1,
         "post_gt_action_policy": ACTION_POLICY_AFTER_GT,
         "num_inference_steps": num_inference_steps,
+        "history_noise_std": noise_std,
         "seed": seed,
         "elapsed_s": time.perf_counter() - t0,
         "horizons": horizon_results,
@@ -294,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--steps", type=int, default=8)
     parser.add_argument("--decode-every", type=int, default=10)
     parser.add_argument("--max-episodes", type=int, default=None)
+    parser.add_argument("--history-noise-std", type=float, default=DEFAULT_HISTORY_NOISE_STD)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
@@ -310,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
         max_episodes=args.max_episodes,
         device=args.device,
         seed=args.seed,
+        history_noise_std=args.history_noise_std,
     )
 
     print(
@@ -319,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Split={out['split']} ({out['episode_count']} eps), start_idx={out['start_index']}, "
         f"steps={out['num_inference_steps']}, post_gt_policy={out['post_gt_action_policy']}, "
-        f"seed={out['seed']} ({out['elapsed_s']:.2f}s)"
+        f"history_noise_std={out['history_noise_std']}, seed={out['seed']} ({out['elapsed_s']:.2f}s)"
     )
     for h, res in out["horizons"].items():
         print(

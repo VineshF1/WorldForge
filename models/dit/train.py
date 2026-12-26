@@ -13,6 +13,11 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
+from models.dit.history_noise import (
+    DEFAULT_HISTORY_NOISE_STD,
+    apply_history_noise,
+    validate_history_noise_std,
+)
 from models.dit.model import ActionConditionedDiT, DiTConfig
 from models.dit.smoke import DEFAULT_NUM_TIMESTEPS, add_diffusion_noise
 from models.vae.latent_io import REQUIRED_KEYS, load_latents
@@ -62,14 +67,21 @@ def train_dit(
     out_dir: Path = DEFAULT_CHECKPOINT_DIR,
     checkpoint_name: str = DEFAULT_CHECKPOINT_NAME,
     log_every: int = 1,
+    history_noise_std: float = DEFAULT_HISTORY_NOISE_STD,
 ) -> dict[str, object]:
-    """Train :class:`ActionConditionedDiT` for ``steps`` steps and save a checkpoint."""
+    """Train :class:`ActionConditionedDiT` for ``steps`` steps and save a checkpoint.
+
+    When ``history_noise_std > 0``, seeded Gaussian noise is added to the context
+    history tensor ``ctx`` right before each diffusion forward pass (without
+    modifying ``target``).
+    """
     if steps < 1:
         raise ValueError(f"steps must be >= 1, got {steps}")
     if batch_size < 1:
         raise ValueError(f"batch_size must be >= 1, got {batch_size}")
     if log_every < 1:
         raise ValueError(f"log_every must be >= 1, got {log_every}")
+    noise_std = validate_history_noise_std(history_noise_std)
 
     resolved = _resolve_device(device)
     torch.manual_seed(seed)
@@ -106,11 +118,13 @@ def train_dit(
     model = ActionConditionedDiT(cfg).to(resolved)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
     noise_gen = torch.Generator(device="cpu").manual_seed(seed)
+    history_noise_gen = torch.Generator(device="cpu").manual_seed(seed + 10_000)
 
     param_count = sum(p.numel() for p in model.parameters())
     print(
         f"Training ActionConditionedDiT on {resolved} | params={param_count:,} | "
-        f"episodes={len(episodes)} | windows={len(dataset)} | steps={steps} | batch_size={batch_size}"
+        f"episodes={len(episodes)} | windows={len(dataset)} | steps={steps} | "
+        f"batch_size={batch_size} | history_noise_std={noise_std}"
     )
 
     model.train()
@@ -125,7 +139,7 @@ def train_dit(
             batch_iter = iter(loader)
             batch = next(batch_iter)
 
-        ctx = batch["context"].to(resolved)
+        ctx = apply_history_noise(batch["context"].to(resolved), noise_std, generator=history_noise_gen)
         act = batch["action"].to(resolved)
         target = batch["target"].to(resolved)
 
@@ -165,6 +179,7 @@ def train_dit(
         "losses": losses,
         "final_loss": losses[-1],
         "seed": seed,
+        "history_noise_std": noise_std,
         "episodes": [ep.episode_id for ep in episodes],
         "data_list": [str(path) for path in latent_paths],
     }
@@ -194,6 +209,7 @@ def train_dit(
         "checkpoint_path": str(ckpt_path),
         "checkpoint_bytes": ckpt_size,
         "elapsed_s": total_elapsed,
+        "history_noise_std": noise_std,
     }
 
 
@@ -216,6 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_CHECKPOINT_DIR)
     parser.add_argument("--checkpoint-name", default=DEFAULT_CHECKPOINT_NAME)
     parser.add_argument("--log-every", type=int, default=1)
+    parser.add_argument("--history-noise-std", type=float, default=DEFAULT_HISTORY_NOISE_STD)
     args = parser.parse_args(argv)
 
     paths = _discover_latents(args.latents, args.latents_dir, args.pattern)
@@ -233,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out_dir,
         checkpoint_name=args.checkpoint_name,
         log_every=args.log_every,
+        history_noise_std=args.history_noise_std,
     )
     return 0
 

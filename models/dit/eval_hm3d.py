@@ -17,6 +17,11 @@ from PIL import Image
 from torch.utils.data import DataLoader
 
 from models.dit.checkpoint import load_checkpoint
+from models.dit.history_noise import (
+    DEFAULT_HISTORY_NOISE_STD,
+    apply_history_noise,
+    validate_history_noise_std,
+)
 from models.dit.refine import decode_refined_frame, refine_latents
 from models.dit.smoke import DEFAULT_NUM_TIMESTEPS, add_diffusion_noise
 from models.vae.metrics import psnr, ssim
@@ -84,9 +89,11 @@ def evaluate_heldout_hm3d(
     device: str = "auto",
     seed: int = 42,
     vae: SDVAE | None = None,
+    history_noise_std: float = DEFAULT_HISTORY_NOISE_STD,
 ) -> dict[str, Any]:
     """Evaluate a DiT checkpoint on held-out HM3D episodes (MSE loss + hole-refinement PSNR/SSIM)."""
     eval_t0 = time.perf_counter()
+    noise_std = validate_history_noise_std(history_noise_std)
     episode_ids = load_split_episode_ids(split_path, split=split)
     latent_paths = [latents_dir / f"{ep_id}.npz" for ep_id in episode_ids]
     missing = [str(p) for p in latent_paths if not p.is_file()]
@@ -103,12 +110,13 @@ def evaluate_heldout_hm3d(
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
 
     gen = torch.Generator(device="cpu").manual_seed(seed)
+    hist_gen = torch.Generator(device="cpu").manual_seed(seed + 10_000)
     sample_mses: list[float] = []
     t0 = time.perf_counter()
 
     with torch.no_grad():
         for batch in loader:
-            ctx = batch["context"].to(resolved)
+            ctx = apply_history_noise(batch["context"].to(resolved), noise_std, generator=hist_gen)
             act = batch["action"].to(resolved)
             target = batch["target"].to(resolved)
             noises = []
@@ -163,6 +171,7 @@ def evaluate_heldout_hm3d(
             observed_latent=target,
             num_inference_steps=num_inference_steps,
             seed=seed + idx,
+            history_noise_std=noise_std,
         )
         refine_times_ms.append(float(ref["elapsed_ms"]))
         executed_steps = int(ref["renderer_metadata"]["num_inference_steps"])
@@ -197,6 +206,7 @@ def evaluate_heldout_hm3d(
         "windows": len(dataset),
         "device": str(resolved),
         "num_inference_steps": executed_steps or num_inference_steps,
+        "history_noise_std": noise_std,
         "hole_fraction": hole_fraction,
         "val_mse_mean": statistics.mean(sample_mses),
         "val_mse_std": statistics.pstdev(sample_mses) if len(sample_mses) > 1 else 0.0,
@@ -230,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--eval-refine-samples", type=int, default=9)
     parser.add_argument("--steps", type=int, default=8)
+    parser.add_argument("--history-noise-std", type=float, default=DEFAULT_HISTORY_NOISE_STD)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
@@ -245,6 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         num_inference_steps=args.steps,
         device=args.device,
         seed=args.seed,
+        history_noise_std=args.history_noise_std,
     )
     print(
         f"Checkpoint: {result['checkpoint']} "
@@ -252,7 +264,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"Held-out split={result['split']}: episodes={result['episode_count']}, "
-        f"windows={result['windows']}, device={result['device']}"
+        f"windows={result['windows']}, device={result['device']}, "
+        f"history_noise_std={result['history_noise_std']}"
     )
     print(
         f"Held-out diffusion MSE loss: mean={result['val_mse_mean']:.6f}, "
