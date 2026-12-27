@@ -20,21 +20,33 @@ def _clear_settings_cache():
 def test_dit_settings_default_to_8_steps_and_noise_off(monkeypatch):
     monkeypatch.delenv("WORLDFORGE_NUM_INFERENCE_STEPS", raising=False)
     monkeypatch.delenv("WORLDFORGE_HISTORY_NOISE_STD", raising=False)
+    monkeypatch.delenv("WORLDFORGE_REFINEMENT_SAMPLER", raising=False)
 
     settings = Settings()
 
     assert settings.num_inference_steps == 8
     assert settings.history_noise_std == 0.0
+    assert settings.refinement_sampler == "auto"
 
 
 def test_dit_settings_env_overrides(monkeypatch):
     monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "4")
     monkeypatch.setenv("WORLDFORGE_HISTORY_NOISE_STD", "0.05")
+    monkeypatch.setenv("WORLDFORGE_REFINEMENT_SAMPLER", "consistency")
 
     settings = get_settings()
 
     assert settings.num_inference_steps == 4
     assert settings.history_noise_std == 0.05
+    assert settings.refinement_sampler == "consistency"
+
+
+@pytest.mark.parametrize("value", ["", "euler", "DDIM", "auto "])
+def test_invalid_refinement_sampler_env_is_rejected(monkeypatch, value):
+    monkeypatch.setenv("WORLDFORGE_REFINEMENT_SAMPLER", value)
+
+    with pytest.raises(ValidationError):
+        Settings()
 
 
 def test_depth_settings_default_to_da3_metric_large_on_cuda(monkeypatch):
@@ -95,6 +107,7 @@ def test_lifespan_preload_uses_configured_dit_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("WORLDFORGE_DIT_CHECKPOINT", str(checkpoint))
     monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "3")
     monkeypatch.setenv("WORLDFORGE_HISTORY_NOISE_STD", "0.05")
+    monkeypatch.setenv("WORLDFORGE_REFINEMENT_SAMPLER", "consistency")
     get_settings.cache_clear()
     captured: dict[str, object] = {}
     preloaded: list[bool] = []
@@ -115,5 +128,6 @@ def test_lifespan_preload_uses_configured_dit_settings(tmp_path, monkeypatch):
         "checkpoint_path": checkpoint,
         "num_inference_steps": 3,
         "history_noise_std": 0.05,
+        "sampler": "consistency",
     }
     assert preloaded == [True]

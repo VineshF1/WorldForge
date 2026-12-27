@@ -153,6 +153,7 @@ def evaluate_heldout_hm3d(
     refine_times_ms: list[float] = []
     hole_fraction = float(hole_mask.to(torch.float32).mean().item())
     executed_steps: int | None = None
+    executed_sampler: str | None = None
 
     for idx in sample_indices:
         sample = dataset[idx]
@@ -175,6 +176,7 @@ def evaluate_heldout_hm3d(
         )
         refine_times_ms.append(float(ref["elapsed_ms"]))
         executed_steps = int(ref["renderer_metadata"]["num_inference_steps"])
+        executed_sampler = str(ref["renderer_metadata"].get("sampler", "ddim"))
 
         dec_ref = decode_refined_frame(ref["refined_latent"], vae_instance, hole_mask=hole_mask)
         dec_tgt = decode_refined_frame(target, vae_instance)
@@ -206,6 +208,7 @@ def evaluate_heldout_hm3d(
         "windows": len(dataset),
         "device": str(resolved),
         "num_inference_steps": executed_steps or num_inference_steps,
+        "sampler": executed_sampler or getattr(model, "refinement_sampler", "ddim"),
         "history_noise_std": noise_std,
         "hole_fraction": hole_fraction,
         "val_mse_mean": statistics.mean(sample_mses),
@@ -274,7 +277,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"Masked hole refinement ({result['refine_samples']} samples, "
-        f"hole_fraction={result['hole_fraction']:.2%}, steps={result['num_inference_steps']}): "
+        f"hole_fraction={result['hole_fraction']:.2%}, steps={result['num_inference_steps']}, "
+        f"sampler={result['sampler']}): "
         f"dit_refine_mean={result['refine_mean_ms']:.2f} ms | "
         f"dit_refine_median={result['refine_median_ms']:.2f} ms | "
         f"total_elapsed={result['elapsed_ms']:.2f} ms"

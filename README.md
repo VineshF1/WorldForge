@@ -247,10 +247,10 @@ All numbers below were measured on the Week 2 tree (2026-12-23) and recorded wit
 
 ## Future improvements
 
-These are future goals, not implemented Week 2 features:
+These were future goals at the end of Week 2; the consistency-distillation item is now implemented in Week 3:
 
 - Longer-horizon and 30-frame open-loop autoregressive DiT rollouts with a drift metric on held-out HM3D views.
-- Few-step distillation (consistency or reduced DDIM steps) to bring refinement latency into an interactive budget.
+- Four-step consistency distillation is implemented (`models.dit.train_consistency`, local gitignored `models/checkpoints/dit_hm3d_cd.pt`; three steps as the faster alternative); future work is speeding up the CPU splat renderer and VAE encode/decode that bound end-to-end turn latency, and evaluating longer rollouts or real rendered-hole ground truth.
 - Multi-photo pose estimation or phone AR, house-scale scenes, and video input.
 - Larger and more diverse training data, full multi-epoch GPU training, and broader held-out evaluation than 9 refinement samples.
 - Browser coverage beyond Chrome and responsive layout checks; optional GPU-resident rendering if 512×512 at 10 FPS needs more headroom.

@@ -274,6 +274,7 @@ def test_build_scene_track_passes_configured_dit_settings_to_refiner(
     _build_scene_dir(tmp_path)
     monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "3")
     monkeypatch.setenv("WORLDFORGE_HISTORY_NOISE_STD", "0.05")
+    monkeypatch.setenv("WORLDFORGE_REFINEMENT_SAMPLER", "consistency")
     monkeypatch.delenv("WORLDFORGE_DIT_CHECKPOINT", raising=False)
     get_settings.cache_clear()
     captured: dict[str, object] = {}
@@ -293,6 +294,7 @@ def test_build_scene_track_passes_configured_dit_settings_to_refiner(
         "checkpoint_path": None,
         "num_inference_steps": 3,
         "history_noise_std": 0.05,
+        "sampler": "consistency",
     }
 
 
@@ -314,6 +316,7 @@ def test_live_scene_track_reports_configured_steps_in_frame_metadata(
 
     assert track.last_metadata is not None
     assert track.last_metadata["num_inference_steps"] == 3
+    assert track.last_metadata["sampler"] == "ddim"
     assert "history_noise_std" not in track.last_metadata
 
 
