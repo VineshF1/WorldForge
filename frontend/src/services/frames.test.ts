@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   describeGeneratedRegion,
+  formatRefinementMetadata,
   parseFrameMetadata,
   type FrameMetadata,
 } from './frames'
@@ -176,6 +177,66 @@ describe('parseFrameMetadata', () => {
   })
 })
 
+describe('formatRefinementMetadata', () => {
+  it('formats the actual step count and refinement duration when both are valid', () => {
+    expect(
+      formatRefinementMetadata({ num_inference_steps: 3, refine_ms: 125 }),
+    ).toBe('3 steps · 125 ms')
+  })
+
+  it('returns no detail when both optional fields are absent', () => {
+    expect(formatRefinementMetadata({})).toBeNull()
+    expect(formatRefinementMetadata(undefined)).toBeNull()
+  })
+
+  it('omits a null refinement duration while keeping valid steps', () => {
+    expect(
+      formatRefinementMetadata({ num_inference_steps: 4, refine_ms: null }),
+    ).toBe('4 steps')
+  })
+
+  it('formats only the step count when refinement duration is absent', () => {
+    expect(formatRefinementMetadata({ num_inference_steps: 1 })).toBe('1 step')
+  })
+
+  it('formats only refinement duration when the step count is absent', () => {
+    expect(formatRefinementMetadata({ refine_ms: 0 })).toBe('0 ms')
+  })
+
+  it.each([
+    { num_inference_steps: 0, refine_ms: -1 },
+    { num_inference_steps: 1.5, refine_ms: '125' },
+    { num_inference_steps: '3', refine_ms: true },
+    { num_inference_steps: null, refine_ms: {} },
+  ])('omits invalid optional values without inventing details: %o', (values) => {
+    expect(formatRefinementMetadata(values)).toBeNull()
+  })
+
+  it('keeps a valid field when its companion field is invalid', () => {
+    expect(
+      formatRefinementMetadata({ num_inference_steps: -2, refine_ms: 123.5 }),
+    ).toBe('123.5 ms')
+    expect(
+      formatRefinementMetadata({ num_inference_steps: 2, refine_ms: 'unknown' }),
+    ).toBe('2 steps')
+  })
+
+  it('omits non-finite values while preserving any finite companion value', () => {
+    expect(
+      formatRefinementMetadata({
+        num_inference_steps: Number.NaN,
+        refine_ms: Number.POSITIVE_INFINITY,
+      }),
+    ).toBeNull()
+    expect(
+      formatRefinementMetadata({
+        num_inference_steps: Number.POSITIVE_INFINITY,
+        refine_ms: 125,
+      }),
+    ).toBe('125 ms')
+  })
+})
+
 describe('describeGeneratedRegion', () => {
   it('shows the generated label when holes were filled', () => {
     expect(describeGeneratedRegion(metadata({ filled: true, reason: 'refined' })))
@@ -226,5 +287,27 @@ describe('describeGeneratedRegion', () => {
       ),
     ).toBeNull()
     expect(describeGeneratedRegion(null)).toBeNull()
+  })
+
+  it.each([
+    {
+      state: 'generated' as const,
+      generated: { filled: true, reason: 'refined' },
+    },
+    {
+      state: 'pending' as const,
+      generated: { filled: false, reason: 'refining' },
+    },
+    {
+      state: 'unfilled' as const,
+      generated: { filled: false, reason: 'model_unavailable' },
+    },
+  ])('keeps $state notice text neutral about real-world effects', ({ state, generated }) => {
+    const notice = describeGeneratedRegion(metadata(generated))
+
+    expect(notice?.state).toBe(state)
+    expect(`${notice?.title} ${notice?.detail}`).not.toMatch(
+      /photographed|physics|persist|real-world|manipulat/i,
+    )
   })
 })

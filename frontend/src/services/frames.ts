@@ -21,6 +21,11 @@ export interface GeneratedRegionNotice {
   detail: string
 }
 
+interface RefinementMetadataValues {
+  num_inference_steps?: unknown
+  refine_ms?: unknown
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -97,6 +102,35 @@ export function parseFrameMetadata(data: unknown): FrameMetadata | null {
   }
 
   return parsed
+}
+
+export function formatRefinementMetadata(
+  metadata: RefinementMetadataValues | null | undefined,
+): string | null {
+  if (!metadata) return null
+
+  const details: string[] = []
+  const numInferenceSteps = metadata.num_inference_steps
+
+  if (
+    typeof numInferenceSteps === 'number' &&
+    Number.isFinite(numInferenceSteps) &&
+    Number.isInteger(numInferenceSteps) &&
+    numInferenceSteps > 0
+  ) {
+    details.push(`${numInferenceSteps} ${numInferenceSteps === 1 ? 'step' : 'steps'}`)
+  }
+
+  const refineMs = metadata.refine_ms
+  if (
+    typeof refineMs === 'number' &&
+    Number.isFinite(refineMs) &&
+    refineMs >= 0
+  ) {
+    details.push(`${refineMs} ms`)
+  }
+
+  return details.length > 0 ? details.join(' · ') : null
 }
 
 export function describeGeneratedRegion(
