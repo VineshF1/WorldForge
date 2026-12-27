@@ -38,6 +38,7 @@ ACTION_INDICES: dict[str, int] = {
     "STOP": 6,
     "RESET": 7,
 }
+REFINEMENT_SAMPLER_MODES = ("auto", "ddim", "consistency")
 OBSERVED_CONTEXT_FRAMES = 4
 REFINE_FRAME_SIZE = HOLE_LATENT_SIZE * 8
 NO_HOLE_LABEL = "no generated region (mask empty; observed geometry preserved)"
@@ -112,6 +113,7 @@ class HoleRefiner:
         device: str = "auto",
         num_inference_steps: int = 8,
         history_noise_std: float = 0.0,
+        sampler: str = "auto",
         seed: int = 42,
         model: Any | None = None,
         vae: Any | None = None,
@@ -129,6 +131,10 @@ class HoleRefiner:
             raise ValueError(
                 f"history_noise_std must be finite and >= 0, got {history_noise_std}"
             )
+        if not isinstance(sampler, str) or sampler not in REFINEMENT_SAMPLER_MODES:
+            raise ValueError(
+                f"sampler must be one of {REFINEMENT_SAMPLER_MODES}, got {sampler!r}"
+            )
         if isinstance(seed, bool) or not isinstance(seed, int):
             raise TypeError("seed must be an integer")
         if (model is None) != (vae is None):
@@ -140,6 +146,7 @@ class HoleRefiner:
         self.device = device
         self.num_inference_steps = num_inference_steps
         self.history_noise_std = history_noise_std
+        self.sampler = sampler
         self.seed = seed
         self._model = model
         self._vae = vae
@@ -151,6 +158,17 @@ class HoleRefiner:
     def resolved_device(self) -> str | None:
         """Device actually selected for model/VAE loading, once resolved."""
         return self._resolved_device
+
+    def _configured_sampler(self, model: Any | None = None) -> str:
+        if self.sampler != "auto":
+            return self.sampler
+        candidate = model
+        if candidate is None and self._loaded is not None:
+            candidate = self._loaded.get("model")
+        if candidate is None:
+            candidate = self._model
+        value = getattr(candidate, "refinement_sampler", "ddim")
+        return value if value in ("ddim", "consistency") else "ddim"
 
     def _ensure_loaded(self) -> dict[str, Any]:
         if self._loaded is not None:
@@ -225,6 +243,7 @@ class HoleRefiner:
         detail: str | None,
         elapsed_ms: float,
         refine_ms: float | None = None,
+        sampler: str | None = None,
     ) -> dict[str, Any]:
         return {
             "action": action,
@@ -244,6 +263,7 @@ class HoleRefiner:
             "elapsed_ms": round(elapsed_ms, 3),
             "refine_ms": None if refine_ms is None else round(refine_ms, 3),
             "num_inference_steps": self.num_inference_steps,
+            "sampler": sampler if sampler is not None else self._configured_sampler(),
             "seed": self.seed,
         }
 
@@ -493,6 +513,8 @@ class HoleRefiner:
                 },
                 num_inference_steps=self.num_inference_steps,
                 seed=self.seed,
+                history_noise_std=self.history_noise_std,
+                sampler=None if self.sampler == "auto" else self.sampler,
             )
             decoded = api["decode_refined_frame"](
                 refine_result["refined_latent"], vae, hole_mask=latent_tensor
@@ -520,6 +542,12 @@ class HoleRefiner:
             or "generated (DiT hole refinement)"
         )
         refine_ms = float(refine_result.get("elapsed_ms", 0.0))
+        refine_meta = refine_result.get("renderer_metadata")
+        sampler_used = (
+            refine_meta.get("sampler")
+            if isinstance(refine_meta, dict)
+            else None
+        ) or self._configured_sampler(model)
         metadata = self._metadata(
             action,
             action_index,
@@ -531,6 +559,7 @@ class HoleRefiner:
             detail=None,
             elapsed_ms=(time.perf_counter() - started) * 1000.0,
             refine_ms=refine_ms,
+            sampler=str(sampler_used),
         )
         return RefinedFrame(
             frame=composed,

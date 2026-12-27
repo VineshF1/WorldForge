@@ -179,6 +179,7 @@ def train_dit(
         "losses": losses,
         "final_loss": losses[-1],
         "seed": seed,
+        "sampler": "ddim",
         "history_noise_std": noise_std,
         "episodes": [ep.episode_id for ep in episodes],
         "data_list": [str(path) for path in latent_paths],

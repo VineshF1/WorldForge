@@ -564,6 +564,7 @@ def build_scene_track(
             checkpoint_path=settings.dit_checkpoint,
             num_inference_steps=settings.num_inference_steps,
             history_noise_std=settings.history_noise_std,
+            sampler=settings.refinement_sampler,
         )
     return SceneVideoTrack(
         geometry,

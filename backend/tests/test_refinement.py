@@ -145,12 +145,15 @@ def test_invalid_hole_mask_and_inputs_rejected(tmp_path):
 
 def test_history_noise_std_setting_is_validated_and_stored():
     assert HoleRefiner().history_noise_std == 0.0
+    assert HoleRefiner().sampler == "auto"
 
     refiner = HoleRefiner(num_inference_steps=4, history_noise_std=0.05)
 
     assert refiner.num_inference_steps == 4
     assert refiner.history_noise_std == 0.05
     assert HoleRefiner(history_noise_std=1).history_noise_std == 1.0
+    assert HoleRefiner(sampler="ddim").sampler == "ddim"
+    assert HoleRefiner(sampler="consistency").sampler == "consistency"
 
     with pytest.raises(TypeError):
         HoleRefiner(history_noise_std=True)  # type: ignore[arg-type]
@@ -159,6 +162,11 @@ def test_history_noise_std_setting_is_validated_and_stored():
     for bad in (-0.01, float("nan"), float("inf"), float("-inf")):
         with pytest.raises(ValueError):
             HoleRefiner(history_noise_std=bad)
+    for bad_sampler in ("", "euler", "DDIM", "auto "):
+        with pytest.raises(ValueError, match="sampler"):
+            HoleRefiner(sampler=bad_sampler)
+    with pytest.raises(ValueError, match="sampler"):
+        HoleRefiner(sampler=123)  # type: ignore[arg-type]
 
 
 def test_env_step_override_reaches_executed_refinement_and_metadata(monkeypatch):
@@ -204,7 +212,10 @@ def test_env_step_override_reaches_executed_refinement_and_metadata(monkeypatch)
     result = refiner.refine(_frame_with_right_hole(), "TURN_LEFT")
 
     assert calls[0]["num_inference_steps"] == 3
+    assert calls[0]["history_noise_std"] == 0.05
+    assert calls[0]["sampler"] is None
     assert result.metadata["num_inference_steps"] == 3
+    assert result.metadata["sampler"] == "ddim"
     assert refiner.history_noise_std == 0.05
 
 
@@ -510,6 +521,93 @@ def test_refined_hole_preserves_observed_pixels_and_labels_generated(monkeypatch
     assert right.metadata["action"] == "TURN_RIGHT"
     assert right.metadata["action_index"] == 4
     assert fake_vae.encode_calls == 2
+
+
+def test_refiner_auto_sampler_follows_checkpoint_metadata(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from models.dit.model import ActionConditionedDiT, DiTConfig
+    from models.dit.refine import GENERATED_REGION_LABEL
+    from models.dit.smoke import DEFAULT_NUM_TIMESTEPS
+
+    torch.manual_seed(0)
+    config = DiTConfig(
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        mlp_ratio=2.0,
+        context_frames=4,
+    )
+    model = ActionConditionedDiT(config).eval()
+    model.refinement_sampler = "consistency"
+    model.consistency_sigma_data = 0.7
+    recorded_timesteps: list[int] = []
+    orig_forward = model.forward
+
+    def _recording_forward(*args, **kwargs):
+        recorded_timesteps.append(int(kwargs["timestep"][0].item()))
+        return orig_forward(*args, **kwargs)
+
+    model.forward = _recording_forward  # type: ignore[method-assign]
+    real_api = refinement_module._load_refinement_api()
+    calls: list[dict[str, object]] = []
+
+    def spy_api():
+        def spy_refine(model_, context, action, hole_mask, **kwargs):
+            calls.append(kwargs)
+            return real_api["refine_latents"](model_, context, action, hole_mask, **kwargs)
+
+        return {**real_api, "refine_latents": spy_refine}
+
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", spy_api)
+    fake_vae = _FakeVAE()
+    refiner = HoleRefiner(
+        model=model, vae=fake_vae, num_inference_steps=4, seed=3
+    )
+    frame = _frame_with_right_hole()
+
+    result = refiner.refine(frame, "TURN_LEFT")
+
+    assert calls[0]["sampler"] is None
+    assert calls[0]["num_inference_steps"] == 4
+    assert recorded_timesteps == torch.linspace(
+        DEFAULT_NUM_TIMESTEPS - 1, 0, steps=4, dtype=torch.int64
+    ).tolist()
+    generated = result.metadata["generated"]
+    assert generated["filled"] is True
+    assert generated["label"] == GENERATED_REGION_LABEL
+    assert result.metadata["sampler"] == "consistency"
+    assert result.metadata["num_inference_steps"] == 4
+    holes = result.pixel_hole_mask
+    assert np.array_equal(result.frame[~holes], frame[~holes])
+    assert not np.array_equal(result.frame[holes], frame[holes])
+
+    # An explicit sampler overrides checkpoint metadata and drives the same loop.
+    recorded_timesteps.clear()
+    override = HoleRefiner(
+        model=model, vae=_FakeVAE(), num_inference_steps=2, seed=3, sampler="ddim"
+    )
+    override_result = override.refine(frame, "TURN_RIGHT")
+    assert calls[-1]["sampler"] == "ddim"
+    assert recorded_timesteps == torch.linspace(
+        DEFAULT_NUM_TIMESTEPS - 1, 0, steps=2, dtype=torch.int64
+    ).tolist()
+    assert override_result.metadata["sampler"] == "ddim"
+
+
+def test_refiner_metadata_reports_configured_sampler_when_unfilled():
+    frame = _frame_with_right_hole()
+    assert (
+        HoleRefiner(sampler="consistency")
+        .failure_result(frame, "TURN_LEFT", "boom")
+        .metadata["sampler"]
+        == "consistency"
+    )
+    assert (
+        HoleRefiner()
+        .failure_result(frame, "TURN_LEFT", "boom")
+        .metadata["sampler"]
+        == "ddim"
+    )
 
 
 def test_latent_mask_matches_pavan_refinement_contract():
