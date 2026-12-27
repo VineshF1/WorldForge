@@ -6,9 +6,19 @@ student is saved as a production-schema checkpoint with
 ``sampler="consistency"`` so ``load_checkpoint`` and ``refine_latents`` select
 the matching consistency sampler automatically.
 
-The objective matches the judged 4-step student: ``N=4`` distillation
-timesteps, 2000 optimizer steps, batch size 32, lr ``3e-5``, EMA decay
-``0.995``, ``sigma_data=0.7``, deterministic seeded sampling.
+The objective matches the selected 4-step consistency student: ``N=3``
+distillation transitions over the 4-point schedule ``[999, 666, 333, 0]``
+(the exact 4-step inference grid), 2000 optimizer steps, batch size 32, lr
+``3e-5``, EMA decay ``0.995``, ``sigma_data=0.7``, deterministic seeded
+sampling.
+
+Schedule convention:
+    ``n_timesteps=N`` means N student transitions over N+1 schedule points
+    ``linspace(999, 0, N+1).round().long()``. Inference with ``steps=S``
+    evaluates ``consistency_x0`` at S grid points ``linspace(999, 0, S)``
+    (including the trivial t=0 boundary). Therefore ``n_timesteps=3`` matches
+    the 4-step inference grid ``[999, 666, 333, 0]`` exactly; a 5-point
+    ``n_timesteps=4`` schedule is a different grid.
 """
 
 from __future__ import annotations
@@ -49,7 +59,7 @@ DEFAULT_CHECKPOINT_NAME = "dit_hm3d_cd.pt"
 DEFAULT_DISTILL_STEPS = 2000
 DEFAULT_BATCH_SIZE = 32
 DEFAULT_LR = 3e-5
-DEFAULT_N_TIMESTEPS = 4
+DEFAULT_N_TIMESTEPS = 3
 DEFAULT_EMA_DECAY = 0.995
 
 
@@ -72,7 +82,12 @@ def compute_alphas_cumprod(device: torch.device) -> torch.Tensor:
 
 
 def consistency_timestep_schedule(n_timesteps: int) -> list[int]:
-    """Discrete teacher chain points (earliest noise -> clean boundary), length N+1."""
+    """Discrete teacher chain points (earliest noise -> clean boundary), length N+1.
+
+    ``n_timesteps=N`` is the number of transitions; the returned schedule has
+    ``N+1`` points. Use ``n_timesteps=3`` for the 4-step inference grid
+    ``[999, 666, 333, 0]``; see the module docstring for the full convention.
+    """
     if isinstance(n_timesteps, bool) or not isinstance(n_timesteps, int):
         raise TypeError("n_timesteps must be an integer")
     if n_timesteps < 1:
@@ -354,7 +369,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
     parser.add_argument("--lr", type=float, default=DEFAULT_LR)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--n-timesteps", type=int, default=DEFAULT_N_TIMESTEPS)
+    parser.add_argument(
+        "--n-timesteps",
+        type=int,
+        default=DEFAULT_N_TIMESTEPS,
+        help=(
+            "number of consistency transitions (schedule has n_timesteps+1 "
+            "points); default 3 matches the 4-step inference grid"
+        ),
+    )
     parser.add_argument("--ema-decay", type=float, default=DEFAULT_EMA_DECAY)
     parser.add_argument(
         "--sigma-data", type=float, default=DEFAULT_CONSISTENCY_SIGMA_DATA

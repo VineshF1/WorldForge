@@ -13,6 +13,7 @@ from models.dit.checkpoint import load_checkpoint, verify_checkpoint_reload_and_
 from models.dit.refine import refine_latents
 from models.dit.train import train_dit
 from models.dit.train_consistency import (
+    DEFAULT_N_TIMESTEPS,
     consistency_timestep_schedule,
     distill_consistency,
     main,
@@ -60,6 +61,18 @@ def test_consistency_timestep_schedule() -> None:
         consistency_timestep_schedule(True)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         consistency_timestep_schedule(0)
+
+
+def test_consistency_schedule_convention_matches_four_step_inference() -> None:
+    """n_timesteps=N has N transitions / N+1 points; 4-step inference uses 4 points."""
+    inference_4step = torch.linspace(999, 0, steps=4, dtype=torch.int64).tolist()
+    assert inference_4step == [999, 666, 333, 0]
+    assert consistency_timestep_schedule(3) == inference_4step
+    assert DEFAULT_N_TIMESTEPS == 3
+    assert len(consistency_timestep_schedule(DEFAULT_N_TIMESTEPS)) == 4
+    # n_timesteps=4 is a different 5-point / 4-transition training grid.
+    assert len(consistency_timestep_schedule(4)) == 5
+    assert consistency_timestep_schedule(4) != inference_4step
 
 
 def test_distill_consistency_saves_production_checkpoint_and_reloads(

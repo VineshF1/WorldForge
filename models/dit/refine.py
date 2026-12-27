@@ -236,6 +236,9 @@ def refine_latents(
 
     t_start = time.perf_counter()
     alphas_cumprod = _compute_alphas_cumprod(DEFAULT_NUM_TIMESTEPS, device)
+    # Inference with S steps uses S grid points (the last is the t=0 boundary).
+    # Consistency training with --n-timesteps 3 produces the same 4-point grid
+    # [999, 666, 333, 0]; see models/dit/train_consistency.py schedule convention.
     step_indices = torch.linspace(
         DEFAULT_NUM_TIMESTEPS - 1, 0, steps=num_inference_steps, dtype=torch.int64
     )
