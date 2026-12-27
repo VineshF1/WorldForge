@@ -78,6 +78,65 @@ describe('parseFrameMetadata', () => {
     expect(parsed?.generated.label).toBe(baseMessage.generated.label)
   })
 
+  it.each(['ddim', 'consistency'] as const)(
+    'accepts the %s sampler and preserves telemetry and generated metadata',
+    (sampler) => {
+      const parsed = parseFrameMetadata(
+        JSON.stringify({ ...baseMessage, sampler }),
+      )
+
+      expect(parsed?.sampler).toBe(sampler)
+      expect(parsed?.num_inference_steps).toBe(4)
+      expect(parsed?.refine_ms).toBe(1649.5)
+      expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+    },
+  )
+
+  it('accepts frame messages without a sampler', () => {
+    const parsed = parseFrameMetadata(JSON.stringify(baseMessage))
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('sampler')
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
+
+  it('ignores a non-string sampler without rejecting the frame', () => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({ ...baseMessage, sampler: 8 }),
+    )
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('sampler')
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
+
+  it('ignores an unknown sampler string without rejecting the frame', () => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({ ...baseMessage, sampler: 'euler' }),
+    )
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('sampler')
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
+
+  it('preserves generated labels and telemetry when the sampler is malformed', () => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({
+        ...baseMessage,
+        sampler: { name: 'ddim' },
+        num_inference_steps: 5,
+        refine_ms: 42,
+      }),
+    )
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('sampler')
+    expect(parsed?.num_inference_steps).toBe(5)
+    expect(parsed?.refine_ms).toBe(42)
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
+
   it('accepts refinement duration when num_inference_steps is missing', () => {
     const parsed = parseFrameMetadata(
       JSON.stringify({

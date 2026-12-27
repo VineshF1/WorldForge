@@ -42,6 +42,12 @@ const telemetryCases: Array<{
     expectedRefineMs: 123.5,
   },
   {
+    name: 'refinement duration without a step count',
+    fields: { refine_ms: 123.5 },
+    expectedSteps: undefined,
+    expectedRefineMs: 123.5,
+  },
+  {
     name: 'a null refinement duration',
     fields: { num_inference_steps: 2, refine_ms: null },
     expectedSteps: 2,
@@ -143,6 +149,54 @@ describe('useFrameMetadata', () => {
       expect(result.current?.num_inference_steps).toBe(expectedSteps)
       expect(result.current?.refine_ms).toBe(expectedRefineMs)
       expect(result.current?.generated.reason).toBe('refined')
+      expect(result.current?.generated.filled).toBe(true)
+      expect(result.current?.generated.pixel_fraction).toBe(0.25)
+      expect(result.current?.generated.label).toContain('not ground truth')
+    },
+  )
+
+  it.each([
+    {
+      name: 'a valid sampler',
+      fields: { sampler: 'consistency', num_inference_steps: 3, refine_ms: 56 },
+      expectedSampler: 'consistency',
+      expectedSteps: 3,
+      expectedRefineMs: 56,
+    },
+    {
+      name: 'an absent sampler',
+      fields: {},
+      expectedSampler: undefined,
+      expectedSteps: undefined,
+      expectedRefineMs: undefined,
+    },
+    {
+      name: 'a malformed sampler',
+      fields: { sampler: 42, num_inference_steps: 3, refine_ms: 56 },
+      expectedSampler: undefined,
+      expectedSteps: 3,
+      expectedRefineMs: 56,
+    },
+  ])(
+    'keeps generated metadata and telemetry with $name',
+    ({ fields, expectedSampler, expectedSteps, expectedRefineMs }) => {
+      const channel = new MockDataChannel()
+      const { result } = renderHook(() =>
+        useFrameMetadata(channel as unknown as RTCDataChannel),
+      )
+
+      act(() => {
+        channel.dispatchEvent(
+          new MessageEvent('message', { data: frameMessage(fields) }),
+        )
+      })
+
+      expect(result.current?.sampler).toBe(expectedSampler)
+      expect(result.current?.num_inference_steps).toBe(expectedSteps)
+      expect(result.current?.refine_ms).toBe(expectedRefineMs)
+      expect(result.current?.generated.reason).toBe('refined')
+      expect(result.current?.generated.filled).toBe(true)
+      expect(result.current?.generated.pixel_fraction).toBe(0.25)
       expect(result.current?.generated.label).toContain('not ground truth')
     },
   )

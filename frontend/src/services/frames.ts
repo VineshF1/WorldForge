@@ -13,6 +13,7 @@ export interface FrameMetadata {
   generated: GeneratedRegionMetadata
   num_inference_steps?: number
   refine_ms?: number | null
+  sampler?: 'ddim' | 'consistency'
 }
 
 export interface GeneratedRegionNotice {
@@ -78,8 +79,9 @@ export function parseFrameMetadata(data: unknown): FrameMetadata | null {
     },
   }
 
-  // Refinement telemetry is best-effort: malformed optional values are omitted
-  // individually so older or partial frame messages remain valid.
+  // Refinement telemetry and sampler are best-effort: malformed optional
+  // values are omitted individually so older or partial frame messages remain
+  // valid.
   const numInferenceSteps = message.num_inference_steps
   if (
     typeof numInferenceSteps === 'number' &&
@@ -99,6 +101,11 @@ export function parseFrameMetadata(data: unknown): FrameMetadata | null {
     refineMs >= 0
   ) {
     parsed.refine_ms = refineMs
+  }
+
+  const sampler = message.sampler
+  if (sampler === 'ddim' || sampler === 'consistency') {
+    parsed.sampler = sampler
   }
 
   return parsed
