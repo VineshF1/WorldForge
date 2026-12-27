@@ -413,6 +413,17 @@ class SceneVideoTrack(VideoStreamTrack):
             self._pending_job = None
             self._completed_results.clear()
 
+    def _clear_refinement_state(self) -> None:
+        """Drop cached refinement results and pending jobs on RESET.
+
+        A RESET returns the camera to the shot pose; clearing the refinement
+        cache guarantees the track cannot serve a generated frame computed from
+        pre-RESET geometry/context, so stale refinement context is never reused.
+        """
+        with self._refine_lock:
+            self._completed_results.clear()
+            self._pending_job = None
+
     async def recv(self) -> VideoFrame:
         if self._stopped:
             raise MediaStreamError
@@ -435,6 +446,8 @@ class SceneVideoTrack(VideoStreamTrack):
                 self._last_label = label
             if action in CAMERA_ACTIONS or action == "RESET":
                 self._last_action = action
+            if action == "RESET":
+                self._clear_refinement_state()
 
         # Rendering is CPU-bound; keep the event loop free for pings and acks.
         frame = await asyncio.to_thread(self._render_frame)

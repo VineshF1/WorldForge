@@ -1,5 +1,11 @@
 """DiT refinement hook for unobserved renderer regions.
 
+Renderer geometry controls the camera; the DiT refines unobserved hole pixels only.
+The refinement context is the current observed renderer latent (repeated across the
+context window) -- never previously generated hole pixels -- and generated fill is
+output-only: it never mutates scene geometry or becomes the source of future camera
+frames. RESET and new scenes clear refinement state so stale context is not reused.
+
 The mask contract matches ``models.dit.refine``: ``True`` means an unobserved
 hole on the ``16x16`` latent grid; pixel masks are max-pooled per latent cell.
 The adapter encodes the rendered frame with the frozen SD VAE, asks Pavan's
