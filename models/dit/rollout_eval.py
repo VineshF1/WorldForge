@@ -282,6 +282,7 @@ def evaluate_rollouts(
         "start_index": model.config.context_frames - 1,
         "post_gt_action_policy": ACTION_POLICY_AFTER_GT,
         "num_inference_steps": num_inference_steps,
+        "sampler": getattr(model, "refinement_sampler", "ddim"),
         "history_noise_std": noise_std,
         "seed": seed,
         "elapsed_s": time.perf_counter() - t0,
@@ -331,7 +332,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"Split={out['split']} ({out['episode_count']} eps), start_idx={out['start_index']}, "
-        f"steps={out['num_inference_steps']}, post_gt_policy={out['post_gt_action_policy']}, "
+        f"steps={out['num_inference_steps']}, sampler={out['sampler']}, "
+        f"post_gt_policy={out['post_gt_action_policy']}, "
         f"history_noise_std={out['history_noise_std']}, seed={out['seed']} ({out['elapsed_s']:.2f}s)"
     )
     for h, res in out["horizons"].items():

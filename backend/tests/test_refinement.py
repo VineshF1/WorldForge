@@ -145,12 +145,15 @@ def test_invalid_hole_mask_and_inputs_rejected(tmp_path):
 
 def test_history_noise_std_setting_is_validated_and_stored():
     assert HoleRefiner().history_noise_std == 0.0
+    assert HoleRefiner().sampler == "auto"
 
     refiner = HoleRefiner(num_inference_steps=4, history_noise_std=0.05)
 
     assert refiner.num_inference_steps == 4
     assert refiner.history_noise_std == 0.05
     assert HoleRefiner(history_noise_std=1).history_noise_std == 1.0
+    assert HoleRefiner(sampler="ddim").sampler == "ddim"
+    assert HoleRefiner(sampler="consistency").sampler == "consistency"
 
     with pytest.raises(TypeError):
         HoleRefiner(history_noise_std=True)  # type: ignore[arg-type]
@@ -159,6 +162,11 @@ def test_history_noise_std_setting_is_validated_and_stored():
     for bad in (-0.01, float("nan"), float("inf"), float("-inf")):
         with pytest.raises(ValueError):
             HoleRefiner(history_noise_std=bad)
+    for bad_sampler in ("", "euler", "DDIM", "auto "):
+        with pytest.raises(ValueError, match="sampler"):
+            HoleRefiner(sampler=bad_sampler)
+    with pytest.raises(ValueError, match="sampler"):
+        HoleRefiner(sampler=123)  # type: ignore[arg-type]
 
 
 def test_env_step_override_reaches_executed_refinement_and_metadata(monkeypatch):
@@ -204,7 +212,10 @@ def test_env_step_override_reaches_executed_refinement_and_metadata(monkeypatch)
     result = refiner.refine(_frame_with_right_hole(), "TURN_LEFT")
 
     assert calls[0]["num_inference_steps"] == 3
+    assert calls[0]["history_noise_std"] == 0.05
+    assert calls[0]["sampler"] is None
     assert result.metadata["num_inference_steps"] == 3
+    assert result.metadata["sampler"] == "ddim"
     assert refiner.history_noise_std == 0.05
 
 
@@ -510,6 +521,93 @@ def test_refined_hole_preserves_observed_pixels_and_labels_generated(monkeypatch
     assert right.metadata["action"] == "TURN_RIGHT"
     assert right.metadata["action_index"] == 4
     assert fake_vae.encode_calls == 2
+
+
+def test_refiner_auto_sampler_follows_checkpoint_metadata(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from models.dit.model import ActionConditionedDiT, DiTConfig
+    from models.dit.refine import GENERATED_REGION_LABEL
+    from models.dit.smoke import DEFAULT_NUM_TIMESTEPS
+
+    torch.manual_seed(0)
+    config = DiTConfig(
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        mlp_ratio=2.0,
+        context_frames=4,
+    )
+    model = ActionConditionedDiT(config).eval()
+    model.refinement_sampler = "consistency"
+    model.consistency_sigma_data = 0.7
+    recorded_timesteps: list[int] = []
+    orig_forward = model.forward
+
+    def _recording_forward(*args, **kwargs):
+        recorded_timesteps.append(int(kwargs["timestep"][0].item()))
+        return orig_forward(*args, **kwargs)
+
+    model.forward = _recording_forward  # type: ignore[method-assign]
+    real_api = refinement_module._load_refinement_api()
+    calls: list[dict[str, object]] = []
+
+    def spy_api():
+        def spy_refine(model_, context, action, hole_mask, **kwargs):
+            calls.append(kwargs)
+            return real_api["refine_latents"](model_, context, action, hole_mask, **kwargs)
+
+        return {**real_api, "refine_latents": spy_refine}
+
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", spy_api)
+    fake_vae = _FakeVAE()
+    refiner = HoleRefiner(
+        model=model, vae=fake_vae, num_inference_steps=4, seed=3
+    )
+    frame = _frame_with_right_hole()
+
+    result = refiner.refine(frame, "TURN_LEFT")
+
+    assert calls[0]["sampler"] is None
+    assert calls[0]["num_inference_steps"] == 4
+    assert recorded_timesteps == torch.linspace(
+        DEFAULT_NUM_TIMESTEPS - 1, 0, steps=4, dtype=torch.int64
+    ).tolist()
+    generated = result.metadata["generated"]
+    assert generated["filled"] is True
+    assert generated["label"] == GENERATED_REGION_LABEL
+    assert result.metadata["sampler"] == "consistency"
+    assert result.metadata["num_inference_steps"] == 4
+    holes = result.pixel_hole_mask
+    assert np.array_equal(result.frame[~holes], frame[~holes])
+    assert not np.array_equal(result.frame[holes], frame[holes])
+
+    # An explicit sampler overrides checkpoint metadata and drives the same loop.
+    recorded_timesteps.clear()
+    override = HoleRefiner(
+        model=model, vae=_FakeVAE(), num_inference_steps=2, seed=3, sampler="ddim"
+    )
+    override_result = override.refine(frame, "TURN_RIGHT")
+    assert calls[-1]["sampler"] == "ddim"
+    assert recorded_timesteps == torch.linspace(
+        DEFAULT_NUM_TIMESTEPS - 1, 0, steps=2, dtype=torch.int64
+    ).tolist()
+    assert override_result.metadata["sampler"] == "ddim"
+
+
+def test_refiner_metadata_reports_configured_sampler_when_unfilled():
+    frame = _frame_with_right_hole()
+    assert (
+        HoleRefiner(sampler="consistency")
+        .failure_result(frame, "TURN_LEFT", "boom")
+        .metadata["sampler"]
+        == "consistency"
+    )
+    assert (
+        HoleRefiner()
+        .failure_result(frame, "TURN_LEFT", "boom")
+        .metadata["sampler"]
+        == "ddim"
+    )
 
 
 def test_latent_mask_matches_pavan_refinement_contract():
@@ -861,3 +959,214 @@ def test_scene_track_worker_failure_falls_back_once(tmp_path):
     asyncio.run(track.recv())
     assert _BrokenRefiner.attempts == 1
     assert track.last_metadata["generated"]["reason"] == "refinement_failed"
+
+
+def _tiny_refiner(seed: int = 0):
+    """Build a tiny, CPU-working DiT + fake VAE + HoleRefiner for refinement tests."""
+    torch = pytest.importorskip("torch")
+    from models.dit.model import ActionConditionedDiT, DiTConfig
+
+    torch.manual_seed(0)
+    config = DiTConfig(
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        mlp_ratio=2.0,
+        context_frames=4,
+    )
+    model = ActionConditionedDiT(config).eval()
+    vae = _FakeVAE()
+    return model, vae, HoleRefiner(model=model, vae=vae, num_inference_steps=1, seed=seed)
+
+
+def test_refinement_context_is_current_observed_latent_not_generated_history(monkeypatch):
+    """The DiT context is built from the current observed renderer latent only.
+
+    It is the current encoded frame repeated across the context window; it is
+    not a rolling latent-history window and contains no previously generated
+    hole pixels.
+    """
+    torch = pytest.importorskip("torch")
+    from models.dit.refine import GENERATED_REGION_LABEL
+
+    _, _, refiner = _tiny_refiner()
+    real_api = refinement_module._load_refinement_api()
+    captured: dict[str, object] = {}
+
+    def spy_api():
+        def spy_refine(model_, context, action, hole_mask, **kwargs):
+            captured["context"] = context.detach().clone()
+            captured["observed_latent"] = kwargs["observed_latent"].detach().clone()
+            return real_api["refine_latents"](
+                model_, context, action, hole_mask, **kwargs
+            )
+
+        return {**real_api, "refine_latents": spy_refine}
+
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", spy_api)
+    frame = _frame_with_right_hole()
+    result = refiner.refine(frame, "TURN_LEFT")
+
+    context = captured["context"]
+    observed = captured["observed_latent"]
+    assert tuple(context.shape) == (4, 4, 16, 16)
+    assert tuple(observed.shape) == (4, 16, 16)
+    for i in range(4):
+        assert torch.equal(context[i], observed)
+    assert result.metadata["generated"]["filled"] is True
+    assert result.metadata["generated"]["reason"] == "refined"
+    assert result.metadata["generated"]["label"] == GENERATED_REGION_LABEL
+    assert result.metadata["num_inference_steps"] == 1
+    # Observed pixels stay verbatim; only the hole takes DiT output.
+    holes = result.pixel_hole_mask
+    assert holes.any()
+    assert np.array_equal(result.frame[~holes], frame[~holes])
+    assert not np.array_equal(result.frame[holes], frame[holes])
+
+
+def test_refiner_receives_context_through_renderer_path(monkeypatch):
+    """Cross-module: SceneVideoTrack feeds HoleRefiner a context built from the
+    current observed renderer frame, never from previously generated pixels."""
+    torch = pytest.importorskip("torch")
+    from models.dit.refine import GENERATED_REGION_LABEL
+
+    _, _, refiner = _tiny_refiner()
+    real_api = refinement_module._load_refinement_api()
+    captured: dict[str, list[object]] = {"contexts": [], "observed": []}
+
+    def spy_api():
+        def spy_refine(model_, context, action, hole_mask, **kwargs):
+            captured["contexts"].append(context.detach().clone())
+            captured["observed"].append(kwargs["observed_latent"].detach().clone())
+            return real_api["refine_latents"](
+                model_, context, action, hole_mask, **kwargs
+            )
+
+        return {**real_api, "refine_latents": spy_refine}
+
+    monkeypatch.setattr(refinement_module, "_load_refinement_api", spy_api)
+    geometry = _plane_geometry()
+    queue = ActionQueue()
+    track = SceneVideoTrack(
+        geometry, queue, width=64, height=64, fps=1000, refiner=refiner
+    )
+    messages: list[dict[str, object]] = []
+    track.set_frame_callback(messages.append)
+
+    asyncio.run(track.recv())
+    queue.submit("TURN_LEFT", 1)
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        asyncio.run(track.recv())
+        if (
+            track.last_metadata is not None
+            and track.last_metadata["generated"]["reason"] == "refined"
+        ):
+            break
+        time.sleep(0.01)
+
+    assert track.last_metadata is not None
+    assert track.last_metadata["generated"]["reason"] == "refined"
+    assert track.last_metadata["generated"]["label"] == GENERATED_REGION_LABEL
+    assert captured["contexts"], "refiner was not invoked through the renderer path"
+    for ctx, obs in zip(captured["contexts"], captured["observed"]):
+        assert tuple(ctx.shape) == (4, 4, 16, 16)
+        for i in range(4):
+            assert torch.equal(ctx[i], obs)
+    track.stop()
+
+
+def test_generated_fill_never_mutates_geometry_or_becomes_future_source(monkeypatch):
+    """Generated hole fill is output-only: SceneGeometry (the source of future
+    camera frames) is never mutated and never contains generated pixels."""
+    _model, _, refiner = _tiny_refiner()
+    geometry = _plane_geometry()
+    pose = CameraPose()
+    pose.apply("TURN_LEFT")
+    raw = geometry.render(pose, 64, 64)
+    raw_before = raw.copy()
+
+    result = refiner.refine(raw, "TURN_LEFT")
+    assert result.metadata["generated"]["filled"] is True
+    holes = result.pixel_hole_mask
+    assert holes.any()
+    # The composited output differs from raw only in the hole (generated pixels).
+    assert np.array_equal(result.frame[~holes], raw_before[~holes])
+    assert not np.array_equal(result.frame[holes], raw_before[holes])
+
+    # Re-rendering the same pose from geometry gives the original raw frame:
+    # generated fill never becomes the source of future camera frames.
+    raw_again = geometry.render(pose, 64, 64)
+    assert np.array_equal(raw_again, raw_before)
+
+
+def test_reset_clears_refinement_history_so_stale_context_is_not_reused(monkeypatch):
+    """RESET clears cached refinement results so pre-RESET context is not reused."""
+    _, _, refiner = _tiny_refiner()
+    geometry = _plane_geometry()
+    queue = ActionQueue()
+    track = SceneVideoTrack(
+        geometry, queue, width=64, height=64, fps=1000, refiner=refiner
+    )
+    track.set_frame_callback(lambda _m: None)
+
+    asyncio.run(track.recv())
+    queue.submit("TURN_LEFT", 1)
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        asyncio.run(track.recv())
+        if track.last_metadata is not None and track.last_metadata["generated"]["reason"] == "refined":
+            break
+        time.sleep(0.01)
+
+    assert track.last_metadata is not None
+    assert track.last_metadata["generated"]["reason"] == "refined"
+    pre_reset_keys = set(track._completed_results.keys())
+    assert len(pre_reset_keys) >= 1, "refinement state should be cached before RESET"
+
+    queue.submit("RESET", 2)
+    asyncio.run(track.recv())
+    post_reset_keys = set(track._completed_results.keys())
+    assert not pre_reset_keys & post_reset_keys, "stale pre-RESET context was reused"
+    assert track.camera_pose.position == pytest.approx((0.0, 0.0, 0.0))
+    assert track.camera_pose.yaw_degrees == pytest.approx(0.0)
+    track.stop()
+
+
+def test_new_scene_clears_refinement_state(monkeypatch):
+    """A new scene gives a fresh track with no inherited refinement state."""
+    _, _, refiner_a = _tiny_refiner()
+    geometry_a = _plane_geometry()
+    queue_a = ActionQueue()
+    track_a = SceneVideoTrack(
+        geometry_a, queue_a, width=64, height=64, fps=1000, refiner=refiner_a
+    )
+    track_a.set_frame_callback(lambda _m: None)
+
+    asyncio.run(track_a.recv())
+    queue_a.submit("TURN_LEFT", 1)
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        asyncio.run(track_a.recv())
+        if track_a.last_metadata is not None and track_a.last_metadata["generated"]["reason"] == "refined":
+            break
+        time.sleep(0.01)
+
+    assert track_a.last_metadata is not None
+    assert track_a.last_metadata["generated"]["reason"] == "refined"
+    assert len(track_a._completed_results) >= 1
+
+    # New scene: new track/refiner, empty refinement state, no leakage from scene A.
+    geometry_b = SceneGeometry(
+        positions=np.array([[0.0, 0.0, -1.0]], dtype=np.float32),
+        colors=np.array([[255, 255, 255]], dtype=np.uint8),
+        vertical_fov_degrees=60.0,
+    )
+    _, _, refiner_b = _tiny_refiner()
+    track_b = SceneVideoTrack(
+        geometry_b, ActionQueue(), width=64, height=64, fps=1000, refiner=refiner_b
+    )
+    assert track_b._completed_results == {}
+    assert track_b._refiner is not track_a._refiner
+    track_a.stop()
+    track_b.stop()

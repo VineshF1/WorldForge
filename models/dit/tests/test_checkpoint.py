@@ -63,6 +63,10 @@ def test_save_and_reload_reproduces_exact_eval_output(tmp_path: Path) -> None:
     assert meta_a["data_list"] == [str(npz_path)]
     assert meta_a["config"]["hidden_dim"] == 32
     assert meta_a["config"] == meta_b["config"]
+    assert meta_a["sampler"] == "ddim"
+    assert meta_a["sigma_data"] == pytest.approx(0.7)
+    assert model_a.refinement_sampler == "ddim"
+    assert model_a.consistency_sigma_data == pytest.approx(0.7)
 
     torch.manual_seed(99)
     ctx = torch.randn(2, 4, 4, 16, 16)
@@ -82,6 +86,89 @@ def test_save_and_reload_reproduces_exact_eval_output(tmp_path: Path) -> None:
     with torch.no_grad():
         out_fresh = fresh(ctx, actions, noisy_target=noisy, timestep=t)
     assert not torch.allclose(out_a, out_fresh)
+
+
+def test_checkpoint_sampler_schema_consistency_roundtrip_and_validation(
+    tmp_path: Path,
+) -> None:
+    npz_path = _write_synthetic_episode(tmp_path / "ep_1005.npz", seed=19)
+    summary = train_dit(
+        [npz_path],
+        steps=2,
+        batch_size=2,
+        seed=42,
+        device="cpu",
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        out_dir=tmp_path / "ckpt",
+        checkpoint_name="schema.pt",
+    )
+    ckpt_path = Path(str(summary["checkpoint_path"]))
+    payload = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    assert payload["sampler"] == "ddim"
+
+    # Legacy DDIM checkpoints without sampler/sigma_data keys stay loadable.
+    legacy = {k: v for k, v in payload.items() if k not in {"sampler", "sigma_data"}}
+    legacy_path = tmp_path / "legacy.pt"
+    torch.save(legacy, legacy_path)
+    legacy_model, legacy_meta = load_checkpoint(legacy_path, device="cpu")
+    assert legacy_model.refinement_sampler == "ddim"
+    assert legacy_model.consistency_sigma_data == pytest.approx(0.7)
+    assert legacy_meta["sampler"] == "ddim"
+    assert legacy_meta["sigma_data"] == pytest.approx(0.7)
+
+    # Consistency student checkpoint round-trips sampler and sigma_data metadata.
+    cd_payload = dict(payload)
+    cd_payload["sampler"] = "consistency"
+    cd_payload["sigma_data"] = 0.55
+    cd_payload["step"] = 2000
+    cd_payload["seed"] = 7
+    cd_path = tmp_path / "cd_student.pt"
+    torch.save(cd_payload, cd_path)
+    cd_model, cd_meta = load_checkpoint(cd_path, device="cpu")
+    assert cd_model.refinement_sampler == "consistency"
+    assert cd_model.consistency_sigma_data == pytest.approx(0.55)
+    assert cd_meta["sampler"] == "consistency"
+    assert cd_meta["sigma_data"] == pytest.approx(0.55)
+    assert cd_meta["step"] == 2000
+    assert cd_meta["seed"] == 7
+    report = verify_checkpoint_reload_and_actions(
+        cd_path, npz_path, device="cpu", seed=42
+    )
+    assert report["sampler"] == "consistency"
+    assert report["sigma_data"] == pytest.approx(0.55)
+    assert report["reload_exact_match"] is True
+    assert report["outputs_differ"] is True
+
+    # step/seed remain required provenance keys for every checkpoint.
+    for missing_key in ("step", "seed"):
+        broken = {k: v for k, v in cd_payload.items() if k != missing_key}
+        broken_path = tmp_path / f"missing_{missing_key}.pt"
+        torch.save(broken, broken_path)
+        with pytest.raises(ValueError, match=missing_key):
+            load_checkpoint(broken_path, device="cpu")
+
+    bad_sampler = dict(cd_payload)
+    bad_sampler["sampler"] = "euler"
+    bad_sampler_path = tmp_path / "bad_sampler.pt"
+    torch.save(bad_sampler, bad_sampler_path)
+    with pytest.raises(ValueError, match="sampler"):
+        load_checkpoint(bad_sampler_path, device="cpu")
+
+    bad_sigma = dict(cd_payload)
+    bad_sigma["sigma_data"] = 0.0
+    bad_sigma_path = tmp_path / "bad_sigma.pt"
+    torch.save(bad_sigma, bad_sigma_path)
+    with pytest.raises(ValueError, match="sigma_data"):
+        load_checkpoint(bad_sigma_path, device="cpu")
+
+    bad_sigma_type = dict(cd_payload)
+    bad_sigma_type["sigma_data"] = "0.7"
+    bad_sigma_type_path = tmp_path / "bad_sigma_type.pt"
+    torch.save(bad_sigma_type, bad_sigma_type_path)
+    with pytest.raises(TypeError, match="sigma_data"):
+        load_checkpoint(bad_sigma_type_path, device="cpu")
 
 
 def test_action_swap_and_invalid_action_on_reloaded_checkpoint(tmp_path: Path) -> None:

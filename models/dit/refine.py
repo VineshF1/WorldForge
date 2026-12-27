@@ -25,7 +25,13 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 
-from models.dit.checkpoint import load_checkpoint
+from models.dit.checkpoint import (
+    DEFAULT_CONSISTENCY_SIGMA_DATA,
+    DEFAULT_REFINEMENT_SAMPLER,
+    load_checkpoint,
+    validate_consistency_sigma_data,
+    validate_refinement_sampler,
+)
 from models.dit.history_noise import (
     DEFAULT_HISTORY_NOISE_STD,
     apply_history_noise,
@@ -103,6 +109,47 @@ def _compute_alphas_cumprod(num_timesteps: int, device: torch.device) -> torch.T
     return torch.cumprod(1.0 - betas, dim=0)
 
 
+def _resolve_refinement_sampler(model: ActionConditionedDiT, sampler: str | None) -> str:
+    if sampler is None:
+        sampler = getattr(model, "refinement_sampler", DEFAULT_REFINEMENT_SAMPLER)
+    return validate_refinement_sampler(sampler)
+
+
+def _resolve_consistency_sigma_data(
+    model: ActionConditionedDiT, sigma_data: float | None
+) -> float:
+    if sigma_data is None:
+        sigma_data = getattr(model, "consistency_sigma_data", DEFAULT_CONSISTENCY_SIGMA_DATA)
+    return validate_consistency_sigma_data(sigma_data)
+
+
+def consistency_x0(
+    model: ActionConditionedDiT,
+    context: torch.Tensor,
+    action: torch.Tensor,
+    x_t: torch.Tensor,
+    timestep: torch.Tensor | int,
+    alphas_cumprod: torch.Tensor,
+    sigma_data: float = DEFAULT_CONSISTENCY_SIGMA_DATA,
+) -> torch.Tensor:
+    """EDM-style consistency output f_theta(x_t, t) -> x0 (boundary f(x0, 0) = x0)."""
+    sigma_data = validate_consistency_sigma_data(sigma_data)
+    if not torch.is_tensor(timestep):
+        timestep = torch.full(
+            (context.shape[0],), int(timestep), dtype=torch.int64, device=context.device
+        )
+    timestep = timestep.to(device=context.device, dtype=torch.int64)
+    a = alphas_cumprod[timestep].view(-1, 1, 1, 1)
+    sqrt_a = torch.sqrt(a)
+    sigma = torch.sqrt((1.0 - a) / a)
+    eps = model(context, action, noisy_target=x_t, timestep=timestep)
+    y = x_t / sqrt_a
+    x0_hat = (x_t - torch.sqrt(1.0 - a) * eps) / sqrt_a
+    c_skip = (sigma_data**2) / (sigma**2 + sigma_data**2)
+    c_out = sigma * sigma_data / torch.sqrt(sigma**2 + sigma_data**2)
+    return c_skip * y + c_out * x0_hat
+
+
 def refine_latents(
     model: ActionConditionedDiT,
     context: torch.Tensor,
@@ -111,14 +158,22 @@ def refine_latents(
     *,
     observed_latent: torch.Tensor | None = None,
     renderer_metadata: dict[str, Any] | None = None,
-    num_inference_steps: int = 10,
+    num_inference_steps: int = 8,
     seed: int = 42,
     history_noise_std: float = DEFAULT_HISTORY_NOISE_STD,
+    sampler: str | None = None,
+    sigma_data: float | None = None,
 ) -> dict[str, Any]:
-    """Synthesize unobserved hole regions while preserving observed latents verbatim."""
+    """Synthesize unobserved hole regions while preserving observed latents verbatim.
+
+    ``sampler=None`` uses the checkpoint metadata attached by ``load_checkpoint``
+    (``ddim`` for legacy diffusion checkpoints, ``consistency`` for distilled students).
+    """
     if num_inference_steps < 1:
         raise ValueError(f"num_inference_steps must be >= 1, got {num_inference_steps}")
     noise_std = validate_history_noise_std(history_noise_std)
+    sampler_name = _resolve_refinement_sampler(model, sampler)
+    sigma_value = _resolve_consistency_sigma_data(model, sigma_data)
 
     model.eval()
     device = next(model.parameters()).device
@@ -181,6 +236,9 @@ def refine_latents(
 
     t_start = time.perf_counter()
     alphas_cumprod = _compute_alphas_cumprod(DEFAULT_NUM_TIMESTEPS, device)
+    # Inference with S steps uses S grid points (the last is the t=0 boundary).
+    # Consistency training with --n-timesteps 3 produces the same 4-point grid
+    # [999, 666, 333, 0]; see models/dit/train_consistency.py schedule convention.
     step_indices = torch.linspace(
         DEFAULT_NUM_TIMESTEPS - 1, 0, steps=num_inference_steps, dtype=torch.int64
     )
@@ -193,26 +251,49 @@ def refine_latents(
         for idx, t_step in enumerate(step_indices):
             t_val = int(t_step.item())
             t_batch = torch.full((bsz,), t_val, dtype=torch.int64, device=device)
-            pred_eps = model(ctx_in, act_tensor, noisy_target=x_t, timestep=t_batch)
+            if sampler_name == "ddim":
+                pred_eps = model(ctx_in, act_tensor, noisy_target=x_t, timestep=t_batch)
 
-            alpha_bar_t = alphas_cumprod[t_val].view(1, 1, 1, 1)
-            x0_pred = (x_t - torch.sqrt(1.0 - alpha_bar_t) * pred_eps) / torch.sqrt(alpha_bar_t)
-            x0_pred = x0_pred.clamp(-10.0, 10.0)
+                alpha_bar_t = alphas_cumprod[t_val].view(1, 1, 1, 1)
+                x0_pred = (
+                    x_t - torch.sqrt(1.0 - alpha_bar_t) * pred_eps
+                ) / torch.sqrt(alpha_bar_t)
+                x0_pred = x0_pred.clamp(-10.0, 10.0)
 
-            if idx + 1 < len(step_indices):
-                t_prev = int(step_indices[idx + 1].item())
-                alpha_bar_prev = alphas_cumprod[t_prev].view(1, 1, 1, 1)
-                x_prev_gen = (
-                    torch.sqrt(alpha_bar_prev) * x0_pred
-                    + torch.sqrt(1.0 - alpha_bar_prev) * pred_eps
-                )
-                x_prev_known = (
-                    torch.sqrt(alpha_bar_prev) * obs
-                    + torch.sqrt(1.0 - alpha_bar_prev) * obs_noise
-                )
-                x_t = mask_float * x_prev_gen + (1.0 - mask_float) * x_prev_known
+                if idx + 1 < len(step_indices):
+                    t_prev = int(step_indices[idx + 1].item())
+                    alpha_bar_prev = alphas_cumprod[t_prev].view(1, 1, 1, 1)
+                    x_prev_gen = (
+                        torch.sqrt(alpha_bar_prev) * x0_pred
+                        + torch.sqrt(1.0 - alpha_bar_prev) * pred_eps
+                    )
+                    x_prev_known = (
+                        torch.sqrt(alpha_bar_prev) * obs
+                        + torch.sqrt(1.0 - alpha_bar_prev) * obs_noise
+                    )
+                    x_t = mask_float * x_prev_gen + (1.0 - mask_float) * x_prev_known
+                else:
+                    x_t = mask_float * x0_pred + (1.0 - mask_float) * obs
             else:
-                x_t = mask_float * x0_pred + (1.0 - mask_float) * obs
+                x0_pred = consistency_x0(
+                    model, ctx_in, act_tensor, x_t, t_batch, alphas_cumprod, sigma_value
+                ).clamp(-10.0, 10.0)
+
+                if idx + 1 < len(step_indices):
+                    t_prev = int(step_indices[idx + 1].item())
+                    alpha_bar_prev = alphas_cumprod[t_prev].view(1, 1, 1, 1)
+                    z = torch.randn(obs.shape, generator=gen, dtype=torch.float32).to(device)
+                    x_prev_gen = (
+                        torch.sqrt(alpha_bar_prev) * x0_pred
+                        + torch.sqrt(1.0 - alpha_bar_prev) * z
+                    )
+                    x_prev_known = (
+                        torch.sqrt(alpha_bar_prev) * obs
+                        + torch.sqrt(1.0 - alpha_bar_prev) * obs_noise
+                    )
+                    x_t = mask_float * x_prev_gen + (1.0 - mask_float) * x_prev_known
+                else:
+                    x_t = mask_float * x0_pred + (1.0 - mask_float) * obs
 
     elapsed_ms = (time.perf_counter() - t_start) * 1000.0
     refined = x_t.squeeze(0) if unbatched else x_t
@@ -224,6 +305,9 @@ def refine_latents(
     meta["num_inference_steps"] = num_inference_steps
     meta["seed"] = seed
     meta["history_noise_std"] = noise_std
+    meta["sampler"] = sampler_name
+    if sampler_name == "consistency":
+        meta["sigma_data"] = sigma_value
 
     return {
         "refined_latent": refined,
@@ -289,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("dataset/processed/latents/ep_1001.npz"),
     )
     parser.add_argument("--steps", type=int, default=8)
+    parser.add_argument("--sampler", choices=("auto", "ddim", "consistency"), default="auto")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--action", type=int, default=3)
     parser.add_argument("--history-noise-std", type=float, default=DEFAULT_HISTORY_NOISE_STD)
@@ -326,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         num_inference_steps=args.steps,
         seed=args.seed,
         history_noise_std=args.history_noise_std,
+        sampler=None if args.sampler == "auto" else args.sampler,
     )
 
     refined = result["refined_latent"]
@@ -333,7 +419,10 @@ def main(argv: list[str] | None = None) -> int:
     outside_diff = (refined[:, ~latent_mask] - target[:, ~latent_mask]).abs().max().item()
     inside_diff = (refined[:, latent_mask] - target[:, latent_mask]).abs().mean().item()
 
-    print(f"Checkpoint: {args.checkpoint} (step={meta['step']})")
+    print(
+        f"Checkpoint: {args.checkpoint} (step={meta['step']}, "
+        f"sampler={result['renderer_metadata']['sampler']})"
+    )
     print(f"Context shape: {tuple(context.shape)}, Refined shape: {tuple(refined.shape)}")
     print(f"Latent hole mask shape: {tuple(latent_mask.shape)}, hole_fraction={result['hole_fraction']:.3f}")
     print(f"Outside-hole max abs diff: {outside_diff:.8f}")

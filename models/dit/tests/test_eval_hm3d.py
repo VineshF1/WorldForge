@@ -112,6 +112,103 @@ def test_load_split_episode_ids_and_heldout_eval(
     assert float(result["refine_median_ms"]) >= 0.0
     assert float(result["elapsed_ms"]) > 0.0
 
+def test_consistency_checkpoint_runs_consistency_sampler_in_eval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from models.dit import eval_hm3d as eval_hm3d_mod
+
+    split_path = tmp_path / "hm3d_split.json"
+    split_path.write_text(
+        json.dumps(
+            {
+                "splits": {
+                    "train": {"episode_ids": ["ep_1001"]},
+                    "val": {"episode_ids": ["ep_1022"]},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    latents_dir = tmp_path / "latents"
+    ep_train = _write_synthetic_episode(latents_dir / "ep_1001.npz", seed=30)
+    _write_synthetic_episode(latents_dir / "ep_1022.npz", seed=31)
+
+    summary = train_dit(
+        [ep_train],
+        steps=2,
+        batch_size=2,
+        seed=42,
+        device="cpu",
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        out_dir=tmp_path / "ckpt",
+        checkpoint_name="ddim_base.pt",
+    )
+    payload = torch.load(
+        Path(str(summary["checkpoint_path"])), map_location="cpu", weights_only=False
+    )
+    payload["sampler"] = "consistency"
+    payload["sigma_data"] = 0.7
+    cd_path = tmp_path / "cd_eval.pt"
+    torch.save(payload, cd_path)
+
+    class _FakeAE:
+        def to(self, _device: torch.device) -> _FakeAE:
+            return self
+
+        def eval(self) -> _FakeAE:
+            return self
+
+        def decode(self, z: torch.Tensor) -> SimpleNamespace:
+            up = torch.nn.functional.interpolate(z[:, :3], size=(128, 128), mode="nearest")
+            return SimpleNamespace(sample=up.clamp(-1.0, 1.0))
+
+    monkeypatch.setattr(
+        "models.vae.sdvae.AutoencoderKL.from_pretrained",
+        lambda *_args, **_kwargs: _FakeAE(),
+    )
+    vae = SDVAE(device="cpu")
+
+    forward_calls = 0
+    orig_load = eval_hm3d_mod.load_checkpoint
+
+    def _counting_load(path: Path, device: str = "auto") -> tuple[torch.nn.Module, dict]:
+        model, meta = orig_load(path, device=device)
+        orig_forward = model.forward
+
+        def _wrapped_forward(*args, **kwargs):
+            nonlocal forward_calls
+            forward_calls += 1
+            return orig_forward(*args, **kwargs)
+
+        model.forward = _wrapped_forward  # type: ignore[method-assign]
+        return model, meta
+
+    monkeypatch.setattr("models.dit.eval_hm3d.load_checkpoint", _counting_load)
+
+    result = evaluate_heldout_hm3d(
+        cd_path,
+        split_path=split_path,
+        latents_dir=latents_dir,
+        raw_dir=tmp_path / "raw_missing",
+        split="val",
+        batch_size=4,
+        eval_refine_samples=1,
+        num_inference_steps=4,
+        device="cpu",
+        seed=42,
+        vae=vae,
+    )
+
+    assert result["sampler"] == "consistency"
+    assert result["num_inference_steps"] == 4
+    # 1 batched MSE pass (4 windows) + 1 refine sample * 4 consistency steps.
+    assert forward_calls == 5
+    assert math.isfinite(float(result["psnr_vs_vae_hole_mean"]))
+
+
 def test_uneven_last_batch_matches_batch_size_one(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -300,6 +397,7 @@ def test_non_contiguous_frame_indices_and_hole_only_metrics(
     assert seen_frame_indices == [50]
     assert result["hole_fraction"] == pytest.approx(0.25)
     assert result["num_inference_steps"] == 8
+    assert result["sampler"] == "ddim"
     # 1 batched MSE pass (batch_size=4, 4 windows) + 1 refine sample * 8 DDIM steps = 9 forward calls.
     assert forward_calls == 9
     assert float(result["psnr_vs_vae_hole_mean"]) < float(result["psnr_vs_vae_mean"])

@@ -254,3 +254,73 @@ def test_prepare_scene_passes_configured_model_id_to_depth_run(tmp_path, monkeyp
         "model": "depth-model",
         "model_id": "depth-anything/DA3METRIC-LARGE",
     }
+
+
+def test_configured_v2_fallback_loads_v2_small_on_cpu(monkeypatch):
+    monkeypatch.setenv(
+        "WORLDFORGE_DEPTH_MODEL_ID", "depth-anything/Depth-Anything-V2-Small-hf"
+    )
+    monkeypatch.setenv("WORLDFORGE_DEPTH_DEVICE", "cpu")
+    get_settings.cache_clear()
+    from reconstruction import depth as depth_module
+
+    seen: dict[str, object] = {}
+
+    def fake_load_model(model_id, device="cpu", **kwargs):
+        seen.update(model_id=model_id, device=device, kwargs=kwargs)
+        return "v2-model"
+
+    monkeypatch.setattr(depth_module, "load_model", fake_load_model)
+    monkeypatch.setattr(scenes_module, "_load_depth_model", _REAL_LOAD_DEPTH_MODEL)
+    monkeypatch.setattr(scenes_module, "_DEPTH_MODEL", None)
+
+    try:
+        assert scenes_module._get_depth_model() == "v2-model"
+    finally:
+        get_settings.cache_clear()
+
+    assert seen == {
+        "model_id": "depth-anything/Depth-Anything-V2-Small-hf",
+        "device": "cpu",
+        "kwargs": {"target_long_side": 1280},
+    }
+
+
+def test_da3_cuda_load_failure_returns_503_without_silent_fallback(
+    client, uploads_dir, monkeypatch
+):
+    monkeypatch.setenv(
+        "WORLDFORGE_DEPTH_MODEL_ID", "depth-anything/DA3METRIC-LARGE"
+    )
+    monkeypatch.setenv("WORLDFORGE_DEPTH_DEVICE", "cuda")
+    get_settings.cache_clear()
+    from reconstruction import depth as depth_module
+
+    calls: list[tuple[object, ...]] = []
+
+    def failing_load_model(model_id, device="cpu", **kwargs):
+        calls.append((model_id, device, kwargs))
+        raise RuntimeError("CUDA unavailable")
+
+    monkeypatch.setattr(depth_module, "load_model", failing_load_model)
+    monkeypatch.setattr(scenes_module, "_load_depth_model", _REAL_LOAD_DEPTH_MODEL)
+    monkeypatch.setattr(scenes_module, "_DEPTH_MODEL", None)
+
+    try:
+        response = client.post(
+            "/api/scenes",
+            files={"photo": ("room.png", _image_bytes("PNG"), "image/png")},
+        )
+    finally:
+        get_settings.cache_clear()
+
+    assert response.status_code == 503
+    assert "could not be prepared" in response.json()["detail"]
+    assert calls == [
+        (
+            "depth-anything/DA3METRIC-LARGE",
+            "cuda",
+            {"target_long_side": 1280},
+        )
+    ]
+    assert not uploads_dir.exists() or not any(uploads_dir.iterdir())

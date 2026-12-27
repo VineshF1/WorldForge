@@ -49,7 +49,7 @@ The DiT does not generate the world alone. Camera motion is geometry in `backend
 2. **Scene reconstruction (optional)** — `POST /api/scenes` validates one JPEG/PNG, runs `Depth-Anything-V2-Small-hf` on CPU for depth and derived normals, and builds a layered mesh scene (`scene.gltf`, `mesh.bin`, `texture.png`, `scene.json`) beside the source under gitignored `backend/uploads/`.
 3. **Camera and render** — `CameraPose` applies the frozen contract steps (`0.25 m` per move, `30°` per turn, `RESET` to the shot pose), and `SceneGeometry.render` (NumPy CPU splat renderer) draws `512×512` frames at `10 FPS`. Camera motion is geometry, not generation.
 4. **Latent / VAE role** — the frozen SD VAE (`stabilityai/sd-vae-ft-mse`) encodes `128×128` frames into `4×16×16` latents scaled by `latent_scale=0.18215`. The same VAE is the latent codec for dataset encoding, DiT training/evaluation, and live refinement.
-5. **DiT hole refinement (optional)** — unobserved pixels (disocclusion holes and renderer background) form a boolean hole mask that is max-pooled onto the `16×16` latent grid. The live adapter downsamples the `512×512` render to `128×128`, encodes it with the VAE, builds the `N=4` context window from the current observed latent, and calls `refine_latents` with the canonical action index. The DiT runs deterministic DDIM masked refinement (8 steps, seed 42 by default), decodes the result, and composites only hole pixels back into the observed frame.
+5. **DiT hole refinement (optional)** — unobserved pixels (disocclusion holes and renderer background) form a boolean hole mask that is max-pooled onto the `16×16` latent grid. The live adapter downsamples the `512×512` render to `128×128`, encodes it with the VAE, builds the `N=4` context window from the current observed latent, and calls `refine_latents` with the canonical action index. The DiT runs deterministic masked refinement (4-step consistency for the selected student checkpoint, legacy 8-step DDIM fallback, seed 42 by default), decodes the result, and composites only hole pixels back into the observed frame.
 6. **Metadata and streaming** — `SceneVideoTrack` streams the scene over aiortc (or `DummyVideoTrack` at `640×480` when no scene is active). Frame metadata carries the `generated` object (`filled`, `reason`, `pixel_fraction`, `label`) so the UI shows pending/generated/unavailable regions and never labels observed geometry as generated.
 7. **Evaluation (optional)** — `models.dit.eval_hm3d` scores held-out HM3D latents, and `scripts/check_actions.py` measures action acknowledgement and action-to-frame latency over the real WebRTC transport.
 
@@ -242,15 +242,16 @@ All numbers below were measured on the Week 2 tree (2026-12-23) and recorded wit
 - `PICK_OBJECT` is an imagined action label only and has `0` HM3D navigation labels; AI2-THOR remains the pick-label source. No physics, object-state persistence, or robotics-simulator validity is claimed.
 - HM3D recordings use `habitat/hm3d-minival` (30 episodes, 1,800 frames, 10 scenes) locally and are not redistributed; the official HM3D `val` split was not downloaded. The local minival copy lacks semantic descriptors.
 - The 4060 CUDA test environment used `torch 2.4.1+cu121` and `transformers 4.57.6`, now pinned in `requirements/reconstruction.txt` (with the PyTorch `cu121` index).
+- Depth fallback is configuration-only: set `WORLDFORGE_DEPTH_MODEL_ID=depth-anything/Depth-Anything-V2-Small-hf` and `WORLDFORGE_DEPTH_DEVICE=cpu` to use V2 Small. DA3 or CUDA failures return 503 rather than silently switching models.
 - No TURN server or automatic WebRTC reconnection; local connectivity is required. The validated browser is Chrome; responsive layout at 1280×720/900/1080 was not measured in Week 2.
 - CI covers backend lint/tests and frontend build/tests only; model, dataset, and evaluation suites are not run in CI and must be run locally.
 
 ## Future improvements
 
-These are future goals, not implemented Week 2 features:
+These were future goals at the end of Week 2; the consistency-distillation item is now implemented in Week 3:
 
 - Longer-horizon and 30-frame open-loop autoregressive DiT rollouts with a drift metric on held-out HM3D views.
-- Few-step distillation (consistency or reduced DDIM steps) to bring refinement latency into an interactive budget.
+- Four-step consistency distillation is implemented and selected (`models.dit.train_consistency`, local gitignored `models/checkpoints/dit_hm3d_cd.pt`, aligned `n_timesteps=3` schedule); 3-step consistency was evaluated and is not selected. Future work is speeding up the CPU splat renderer and VAE encode/decode that bound end-to-end turn latency, and evaluating longer rollouts or real rendered-hole ground truth.
 - Multi-photo pose estimation or phone AR, house-scale scenes, and video input.
 - Larger and more diverse training data, full multi-epoch GPU training, and broader held-out evaluation than 9 refinement samples.
 - Browser coverage beyond Chrome and responsive layout checks; optional GPU-resident rendering if 512×512 at 10 FPS needs more headroom.
