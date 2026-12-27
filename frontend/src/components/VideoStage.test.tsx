@@ -195,7 +195,7 @@ describe('VideoStage', () => {
     expect(defaultProps.disconnect).toHaveBeenCalledOnce()
   })
 
-  it('labels a generated region when refinement metadata reports filled holes', () => {
+  it('keeps generated labels and controls when telemetry is absent', () => {
     render(
       <VideoStage
         {...defaultProps}
@@ -220,6 +220,11 @@ describe('VideoStage', () => {
     expect(label).toHaveAttribute('data-state', 'generated')
     expect(label).toHaveTextContent('Generated region · 25% of view')
     expect(label).toHaveTextContent('synthesized, not ground truth')
+    expect(label).not.toHaveTextContent('123.5')
+    expect(label).not.toHaveTextContent('4')
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    expect(screen.getByLabelText('Performance statistics')).toBeInTheDocument()
   })
 
   it.each([

@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { useFrameMetadata } from './useFrameMetadata'
 
 class MockDataChannel extends EventTarget {
@@ -174,5 +174,54 @@ describe('useFrameMetadata', () => {
     const second = new MockDataChannel()
     rerender({ channel: second as unknown as RTCDataChannel })
     expect(result.current).toBeNull()
+  })
+
+  it('removes the old listener and ignores late messages from the old channel', () => {
+    const oldChannel = new MockDataChannel()
+    const currentChannel = new MockDataChannel()
+    const removeListener = vi.spyOn(oldChannel, 'removeEventListener')
+
+    const { result, rerender } = renderHook(
+      ({ channel }: { channel: RTCDataChannel }) => useFrameMetadata(channel),
+      {
+        initialProps: {
+          channel: oldChannel as unknown as RTCDataChannel,
+        },
+      },
+    )
+
+    act(() => {
+      oldChannel.dispatchEvent(
+        new MessageEvent('message', {
+          data: frameMessage({ frame_index: 10 }),
+        }),
+      )
+    })
+    expect(result.current?.frame_index).toBe(10)
+
+    rerender({ channel: currentChannel as unknown as RTCDataChannel })
+    expect(removeListener).toHaveBeenCalledTimes(1)
+    expect(removeListener).toHaveBeenCalledWith('message', expect.any(Function))
+    expect(result.current).toBeNull()
+
+    act(() => {
+      currentChannel.dispatchEvent(
+        new MessageEvent('message', {
+          data: frameMessage({ frame_index: 11 }),
+        }),
+      )
+    })
+    expect(result.current?.frame_index).toBe(11)
+
+    act(() => {
+      oldChannel.dispatchEvent(
+        new MessageEvent('message', {
+          data: frameMessage({ frame_index: 99 }),
+        }),
+      )
+    })
+
+    expect(result.current?.frame_index).toBe(11)
+    expect(result.current?.generated.label).toContain('not ground truth')
   })
 })

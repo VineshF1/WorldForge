@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,28 @@ from models.vae.latent_io import REQUIRED_KEYS, load_latents
 from training.dataset import ContextWindowDataset, EpisodeLatents
 
 REQUIRED_CHECKPOINT_KEYS = ("model_state_dict", "config", "step", "seed")
+VALID_REFINEMENT_SAMPLERS = ("ddim", "consistency")
+DEFAULT_REFINEMENT_SAMPLER = "ddim"
+DEFAULT_CONSISTENCY_SIGMA_DATA = 0.7
+
+
+def validate_refinement_sampler(sampler: Any) -> str:
+    """Validate a checkpoint refinement sampler name (``ddim`` or ``consistency``)."""
+    if not isinstance(sampler, str) or sampler not in VALID_REFINEMENT_SAMPLERS:
+        raise ValueError(
+            f"sampler must be one of {VALID_REFINEMENT_SAMPLERS}, got {sampler!r}"
+        )
+    return sampler
+
+
+def validate_consistency_sigma_data(sigma_data: Any) -> float:
+    """Validate the positive EDM sigma_data used by the consistency sampler."""
+    if isinstance(sigma_data, bool) or not isinstance(sigma_data, (int, float)):
+        raise TypeError(f"sigma_data must be a positive finite number, got {sigma_data!r}")
+    value = float(sigma_data)
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError(f"sigma_data must be a positive finite number, got {sigma_data!r}")
+    return value
 
 
 def _resolve_device(device: str) -> torch.device:
@@ -42,10 +65,23 @@ def load_checkpoint(
     if missing:
         raise ValueError(f"Checkpoint {ckpt_file} is missing required keys: {missing}")
 
+    sampler = validate_refinement_sampler(
+        payload.get("sampler", DEFAULT_REFINEMENT_SAMPLER)
+    )
+    sigma_data = validate_consistency_sigma_data(
+        payload.get("sigma_data", DEFAULT_CONSISTENCY_SIGMA_DATA)
+    )
+    payload.setdefault("sampler", sampler)
+    payload.setdefault("sigma_data", sigma_data)
+
     cfg = DiTConfig(**payload["config"])
     model = ActionConditionedDiT(cfg).to(resolved)
     model.load_state_dict(payload["model_state_dict"], strict=True)
     model.eval()
+    # Refinement metadata comes from the checkpoint itself so a consistency student
+    # uses its sampler by default without affecting older DDIM diffusion checkpoints.
+    model.refinement_sampler = sampler
+    model.consistency_sigma_data = sigma_data
     return model, payload
 
 
@@ -160,6 +196,8 @@ def verify_checkpoint_reload_and_actions(
         "episodes": meta_1.get("episodes", []),
         "data_list": meta_1.get("data_list", []),
         "config": meta_1["config"],
+        "sampler": meta_1.get("sampler", DEFAULT_REFINEMENT_SAMPLER),
+        "sigma_data": meta_1.get("sigma_data", DEFAULT_CONSISTENCY_SIGMA_DATA),
         "reload_exact_match": reload_exact_match,
         "eval_shape": tuple(eval_1.shape),
         "eval_mean": float(eval_1.mean().item()),

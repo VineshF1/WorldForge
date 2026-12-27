@@ -23,6 +23,7 @@ async def lifespan(app: FastAPI):
                 checkpoint_path=settings.dit_checkpoint,
                 num_inference_steps=settings.num_inference_steps,
                 history_noise_std=settings.history_noise_std,
+                sampler=settings.refinement_sampler,
             )
             await asyncio.to_thread(refiner.preload)
         except (ModelUnavailableError, ValueError):

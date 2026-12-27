@@ -584,4 +584,681 @@ no `depth.npy`, `depth.png`, or `normals.png` were created.
 - Official HM3D `val`: not downloaded; held-out evidence uses the recorded
   minival subset (`ep_1022`-`ep_1030`).
 - Median `refine_ms` and total evaluation `elapsed_ms`: not emitted by the
-  current `models.dit.eval_hm3d` CLI.
+  Day 16 `models.dit.eval_hm3d` CLI; median/elapsed telemetry was added in PR
+  #59 and is recorded in the Day 17 verification below.
+
+## Day 17 - 2026-12-26 - Selected sampler verification on RTX 4060
+
+### Selection and checkpoint identity
+
+- **Selected path at Day 17 (superseded by Day 18):** 8-step DDIM fallback.
+  The Day 16 sweep rejected steps 4, 3, and 2 against the quality gate, so 8
+  steps were selected on Day 17. No consistency-distillation code or checkpoint
+  was present on `main` at verification time (`b777ee8`); Pavan's Day 17
+  default reconciliation was not yet merged (`models/dit/refine.py` still
+  defaulted to 10 while eval/rollout/action-loop/backend defaulted to 8). Model
+  code was not modified in the Day 17 pass. Day 18 (PR #64) selects the
+  4-step consistency student instead.
+- **Checkpoint:** local gitignored `models/checkpoints/dit_hm3d.pt`,
+  `88,881,074` bytes, SHA256
+  `554bd9e975ed1affcc6c569661e6659bfa645e971d48a139cbf965fd76bab9be`,
+  `step=5000`, `seed=42`, `episodes=21`, config
+  `{'in_channels': 4, 'latent_size': 16, 'patch_size': 2, 'context_frames': 4, 'max_context_frames': 16, 'num_actions': 8, 'hidden_dim': 256, 'depth': 6, 'num_heads': 8, 'mlp_ratio': 4.0, 'dropout': 0.0, 'prediction_type': 'epsilon'}`
+- **Host / packages:** WSL2 Ubuntu 22.04, conda `worldforge311`, Python
+  `3.11.18`, `torch 2.4.1+cu121`, `torchvision 0.19.1+cu121`,
+  `transformers 4.57.6`, `torch.cuda.is_available() = True`, NVIDIA GeForce
+  RTX 4060 Laptop GPU (`8188 MiB`).
+- **Split:** recorded minival held-out subset `val` (`ep_1022`-`ep_1030`,
+  9 episodes, 504 windows); no held-out data used for training.
+
+### Commands
+
+```bash
+conda activate worldforge311
+python -m models.dit.checkpoint \
+  --checkpoint models/checkpoints/dit_hm3d.pt \
+  --latents dataset/processed/latents/ep_1022.npz \
+  --device cuda --seed 42
+python -m models.dit.eval_hm3d \
+  --checkpoint models/checkpoints/dit_hm3d.pt \
+  --split val --batch-size 16 --eval-refine-samples 9 \
+  --steps 8 --device cuda --seed 42
+python -m models.dit.rollout_eval \
+  --checkpoint models/checkpoints/dit_hm3d.pt \
+  --rollout-horizons 30 100 \
+  --split val --steps 8 --device cuda --seed 42
+```
+
+### Verbatim output
+
+Checkpoint reload and CUDA identity:
+
+```text
+NVIDIA GeForce RTX 4060 Laptop GPU, 0 MiB, 8188 MiB, 0 %
+python 3.11.18
+torch 2.4.1+cu121
+torchvision 0.19.1+cu121
+transformers 4.57.6
+cuda_available True
+device NVIDIA GeForce RTX 4060 Laptop GPU
+-rwxrwxrwx 1 root root 88881074 Dec 23 08:36 models/checkpoints/dit_hm3d.pt
+554bd9e975ed1affcc6c569661e6659bfa645e971d48a139cbf965fd76bab9be  models/checkpoints/dit_hm3d.pt
+Checkpoint: models/checkpoints/dit_hm3d.pt (88,881,074 bytes)
+Metadata: step=5000, seed=42, episodes=21
+Config: {'in_channels': 4, 'latent_size': 16, 'patch_size': 2, 'context_frames': 4, 'max_context_frames': 16, 'num_actions': 8, 'hidden_dim': 256, 'depth': 6, 'num_heads': 8, 'mlp_ratio': 4.0, 'dropout': 0.0, 'prediction_type': 'epsilon'}
+Reload check: exact_match=True, eval_shape=(1, 4, 16, 16), eval_mean=0.004321
+Action swap (3 vs 4): out_a_mean=0.004321, out_b_mean=0.017081, max_abs_diff=0.160766, mean_abs_diff=0.043111, l2_diff=1.767613
+```
+
+Held-out 8-step evaluation:
+
+```text
+Checkpoint: models/checkpoints/dit_hm3d.pt (step=5000, train_episodes=21)
+Held-out split=val: episodes=9, windows=504, device=cuda:0
+Held-out diffusion MSE loss: mean=0.147739, std=0.241669 (1.49s)
+Masked hole refinement (9 samples, hole_fraction=25.00%, steps=8): dit_refine_mean=108.32 ms | dit_refine_median=91.49 ms | total_elapsed=8613.94 ms
+Full vs VAE-decoded target: PSNR=19.2619 dB | SSIM=0.695431
+Hole vs VAE-decoded target: PSNR=13.8064 dB | SSIM=0.220720
+Full vs raw HM3D frame:     PSNR=18.5917 dB | SSIM=0.584808
+Hole vs raw HM3D frame:     PSNR=13.6508 dB | SSIM=0.213507
+```
+
+30/100-step rollout:
+
+```text
+Checkpoint: models/checkpoints/dit_hm3d.pt (step=5000, host=DESKTOP-OUTK604, device=cuda:0)
+Split=val (9 eps), start_idx=3, steps=8, post_gt_policy=repeat_last, seed=42 (110.23s)
+[H=30] grounded_steps=30 unsupervised=0 executed_steps=8 | latent_mse=1.845455±0.516533 | drift=1.860918±0.434118
+      vs VAE: full=(10.92 dB, 0.0909) | 25%-region=(11.15 dB, 0.1062)
+      vs RAW: full=(10.86 dB, 0.0874) | 25%-region=(11.11 dB, 0.1032)
+[H=100] grounded_steps=56 unsupervised=44 executed_steps=8 | latent_mse=2.288544±0.409806 | drift=2.958550±0.696026
+      vs VAE: full=(9.45 dB, 0.0574) | 25%-region=(9.65 dB, 0.0693)
+      vs RAW: full=(9.40 dB, 0.0551) | 25%-region=(9.61 dB, 0.0672)
+```
+
+### Reproducibility and quality delta
+
+| Metric (checkpoint `dit_hm3d.pt`, step 5000, 8 steps, seed 42) | Day 16 | Day 17 | Delta |
+|---|---:|---:|---:|
+| Held-out diffusion MSE mean | 0.147739 | 0.147739 | 0.000000 |
+| Held-out diffusion MSE std | 0.241669 | 0.241669 | 0.000000 |
+| Full vs VAE PSNR / SSIM | 19.2619 dB / 0.695431 | 19.2619 dB / 0.695431 | 0.0000 dB / 0.000000 |
+| Hole vs VAE PSNR / SSIM | 13.8064 dB / 0.220720 | 13.8064 dB / 0.220720 | 0.0000 dB / 0.000000 |
+| Full vs raw PSNR / SSIM | 18.5917 dB / 0.584808 | 18.5917 dB / 0.584808 | 0.0000 dB / 0.000000 |
+| Hole vs raw PSNR / SSIM | 13.6508 dB / 0.213507 | 13.6508 dB / 0.213507 | 0.0000 dB / 0.000000 |
+| H=30 latent MSE / drift | 1.845455 / 1.860918 | 1.845455 / 1.860918 | 0.000000 / 0.000000 |
+| H=100 latent MSE / drift | 2.288544 / 2.958550 | 2.288544 / 2.958550 | 0.000000 / 0.000000 |
+
+Quality metrics reproduce Day 16 exactly. Latency varied between runs:
+eval `dit_refine_mean=108.32 ms`, median `91.49 ms`, total
+`8613.94 ms`; rollout elapsed `110.23s` (Day 15 recorded `105.69s`). For the
+100-step horizon, 56 steps stay grounded on recorded frames and 44 steps are
+unsupervised; no ground-truth metrics are claimed where none exists beyond the
+grounded frames. Reload check `exact_match=True`.
+
+### Verification and artifact checks
+
+```text
+$ python -m pytest models/dit/tests -q  # re-run 2026-12-27 with review-fix tests
+46 passed in 25.17s
+
+$ ruff check models
+All checks passed!
+
+$ git check-ignore -v models/checkpoints/dit_hm3d.pt dataset/processed/latents/ep_1022.npz
+.gitignore:26:models/checkpoints/	models/checkpoints/dit_hm3d.pt
+.gitignore:24:dataset/processed/latents/	dataset/processed/latents/ep_1022.npz
+
+$ git ls-files models/checkpoints dataset/processed/latents
+(empty)
+
+$ git status --short
+ M docs/week3/EVALUATION.md
+```
+
+### Blockers / not measured
+
+- Consistency distillation was not run: no distillation training code or
+  `dit_hm3d_cd.pt` checkpoint was available on `main` at verification time.
+- Pavan's Day 17 step-default reconciliation is not on `main`: `refine_latents`
+  still defaults to `10` while eval/rollout/action-loop/backend default to `8`;
+  model code was left untouched per the Day 17 constraint.
+
+## Day 17 follow-up - 2026-12-26 - Depth quality re-test, production DA3 loader and V2 sign-bug ownership
+
+Team-facing depth write-up is kept outside the tracked repo; scratch outputs are under gitignored `backend/uploads/depth_quality/retest/`.
+
+### Quality re-test verdict (all 600 HM3D frames, RTX 4060)
+
+- **Review confirmed:** V2 Small's raw HF-pipeline depth is direction-inverted (`599/600` negative slope, mean raw rho `-0.9300`; production `depth.run()` saved `depth.npy` rho `-0.8725`, near-quartile mean `0.7774` > far-quartile `0.1233`).
+- After sign-correcting V2 (`-raw` only), V2 delta1/AbsRel stay `0.7726/0.2085`; corrected rho becomes `0.9300` (aligned `0.9307`), slightly above DA3 raw rho `0.8860..0.9160`.
+- **DA3METRIC-LARGE** wins the scale-shift-aligned error metrics decisively: delta1 `0.9437` vs `0.7726`, AbsRel `0.0721` vs `0.2085`, better on all `10/10` episodes, paired 95% CIs exclude 0 (`delta1 +0.1711 [+0.1584,+0.1840]`, `AbsRel -0.1365 [-0.1490,-0.1246]`), frame wins `90.7%/93.0%`.
+- **Final verdict: `DA3METRIC-LARGE` on the RTX 4060** (GPU median latency `122.6 ms` vs V2 `121.8 ms`, peak VRAM `2082.6/2286.0 MB`, fits the 4060). V2 Small is only the fallback (its sign fix is merged via PR #60; verified below). CPU fallback is out of scope per team direction (production/testing is 4060-only).
+
+### High-resolution probe and production implementation (merged via PR #60)
+
+- DA3 `process_res` is an inference option (default `504`): on the 1280x960 sample, `1288` -> `966x1288` (720p-class, `664 ms`, peak reserved `4880 MB`), `1456` -> `1092x1456` (`922 ms`, `5688 MB`), `1932` -> `1456x1932` (1080p-class, `2796 ms`, `8472 MB` reserved vs `8188 MiB` nominal - borderline). Safe default target is `1280` (`process_res=1288`); `WORLDFORGE_DEPTH_TARGET_LONG_SIDE=1920` selects 1080p-class with automatic OOM step-down.
+- Vinesh implemented these production changes in PR #60 (`20421a2`, merged to `main` at `30ec572`): `reconstruction/depth.py` (DA3 loader/adapter, `round_process_res`, 80% OOM step-down ladder to 504, CLI `--process-res`/`--target-long-side`, V2 Small sign flip), `reconstruction/benchmark_depth.py` (shared loader), `backend/app/config.py` (`depth_model_id=depth-anything/DA3METRIC-LARGE`, `depth_device=cuda`, `depth_target_long_side=1280`), `backend/app/scenes.py` (upload path uses configured model/device/target), `requirements/reconstruction.txt` (pinned to tested `torch==2.4.1+cu121`, `transformers==4.57.6`, `depth-anything-3==0.1.1`, `addict==2.4.0`), and `backend/tests/test_depth.py` tests. Bhargav's parallel local implementation was superseded by PR #60 and dropped after fast-forwarding `Bhargav` to `main`; only this evaluation-doc change remains.
+- Pre-merge probe `POST /api/scenes` on CUDA: default target `1280` -> HTTP `200`, `scene_ready=true`, depth `966x1288`, forward `1.603 s`, request total `24.957 s`; target `1920` -> HTTP `200`, `scene_ready=true`, depth `1456x1932`, forward `3.246 s`, request total `20.131 s`. Both produced finite normalized depth, unit-length normals and `layered_mesh` artifacts. Post-merge re-run is recorded below.
+
+### V2 sign-bug ownership and resolution (for Vinesh)
+
+- The bug was in Vinesh's production depth code: `reconstruction/depth.py` was created/modified by Vinesh (`bf1b278`, `42df9fb`, `c826350`) and never flipped V2's inverted HF-pipeline output.
+- Bhargav's side produced the re-test evidence and scratch `-raw` fix validation (`rho +0.8725`, near `0.2226` < far `0.8767`, scene ready).
+- **Resolved in PR #60** (`20421a2`, merged `30ec572`): `_v2_small_needs_flip` negates V2 Small's raw HF output before `normalize_depth`, with regression tests; DA3 output is left unflipped. Post-merge verification below confirms positive rho and near < far on the production path.
+
+### Post-merge verification on `main` (2026-12-26)
+
+- `main` at `d2f5be2` includes PR #60 (Vinesh: DA3 loader/CUDA/process_res, V2 sign flip, selectable DiT step config), PR #62 (Omkar: UI telemetry checks), and PR #61 (Pavan: history-noise stabilization, CLI validation, observed-latent preservation; `models/dit/history_noise.py` + tests). `Bhargav` was fast-forwarded to `d2f5be2`; redundant local DA3 edits dropped; `git status --short` shows only `M docs/week3/EVALUATION.md`.
+- Tests: `python -m pytest backend/tests models/dit/tests -q` -> `214 passed, 1 warning in 41.09s` (WSL `worldforge311`, Python `3.11.18`, `torch 2.4.1+cu121`, `transformers 4.57.6`, RTX 4060).
+- Post-merge production `POST /api/scenes` upload-to-scene (real DA3METRIC-LARGE on CUDA, `retest/retest_prod_upload.py`):
+  - default target `1280`: HTTP `200`, `scene_ready=true`, `depth_shape=966x1288`, `depth_process_res=1288`, finite `0..1`, normals decoded length `1.000015..1.001859`, forward `1.813 s`, request total `24.487 s` (`retest/prod_upload_merged_720.json`).
+  - target `1920`: HTTP `200`, `scene_ready=true`, `depth_shape=1456x1932`, `depth_process_res=1932`, finite `0..1`, normals decoded length `0.997367..1.002227`, forward `3.594 s`, request total `28.432 s` (`retest/prod_upload_merged_1080.json`).
+- Post-merge V2 production check (`retest/verify_merged_v2.py`, `depth.run()` on HM3D `ep_1001/000000`, `device="cuda"`): saved `depth.npy` shape `128x128`, rho vs GT **`+0.871402`**, fitted slope **`+0.332967`**, near-quartile saved mean **`0.223265`** < far-quartile **`0.875746`** (`retest/merged_v2_check.json`). V2 sign bug is fixed on `main`.
+- Blocker at Day 17 follow-up (resolved by PR #64, open against `main` and not yet merged): consistency distillation was still absent on `main` (no distillation code or `dit_hm3d_cd.pt` checkpoint); Pavan's merged PR #61 is history-noise stabilization, not distillation, and `models/dit/refine.py` callable default `num_inference_steps` was still `10` while its CLI and eval/backend defaults were `8`. PR #64 adds `models/dit/train_consistency.py`, the checkpoint sampler schema, and sets the `refine_latents` default to `8` (while the paired student config uses `steps=4` + `sampler=auto`).
+
+## Day 18 - 2026-12-26 - Consistency distillation productionization and acceptance (review fixes applied)
+
+### Selection and configuration pairing
+
+- **Selected path:** 4-step consistency distillation of the 5,000-step
+  `dit_hm3d.pt` teacher. The official student checkpoint was retrained on the
+  aligned 4-point training schedule (`--n-timesteps 3`, schedule
+  `[999, 666, 333, 0]` = the 4-step inference grid; see the schedule convention
+  below), and every official Day 18 number below was re-measured on that
+  checkpoint.
+- **3-step consistency is not selected.** Official 3-step held-out evaluation
+  is slightly below 4-step on full-frame PSNR/SSIM (`21.6876 dB / 0.758805` vs
+  `21.8195 dB / 0.768787`) and hole PSNR/SSIM (`16.2450 dB / 0.334647` vs
+  `16.3473 dB / 0.337820`). On the production-style ~50% hole check, 3-step
+  SSIM is clearly worse than the 8-step teacher (full `0.412763` vs `0.448467`,
+  hole `-0.157345` vs `-0.079321`), and its production-wired latency gain is
+  small and inconsistent across runs (in the earlier run 3-step was slower;
+  in the official re-run it was ~1.08x faster in median wall+sync). 3-step is
+  therefore recorded for completeness only — it is **not** a documented
+  faster/viable alternative and is not the shipped configuration.
+- **Rejected on quality:** 1-2-step consistency and reduced-step DDIM (4/3/2
+  steps; see Day 16 sweep and the selection screen below).
+- **History noise:** keep `WORLDFORGE_HISTORY_NOISE_STD=0.0`. The 4060 ablation
+  showed `0.05` only marginally changes latent MSE and does not reduce drift
+  (values below).
+- **Checkpoint / step pairing:** the checkpoint and step count ship together.
+  Sampler `auto` follows checkpoint metadata (`ddim` for legacy checkpoints,
+  `consistency` for the distilled student), while `Settings.num_inference_steps`
+  stays `8` as the safe legacy DDIM fallback.
+
+| Checkpoint | `WORLDFORGE_NUM_INFERENCE_STEPS` | `WORLDFORGE_HISTORY_NOISE_STD` | `WORLDFORGE_REFINEMENT_SAMPLER` | Status |
+|---|---:|---:|---|---|
+| Legacy teacher `dit_hm3d.pt` | 8 | 0.0 | `auto` (-> `ddim`) | Fallback, tested |
+| **Consistency student `dit_hm3d_cd.pt`** | **4** | **0.0** | `auto` (-> `consistency`) | **Selected** |
+| Consistency student `dit_hm3d_cd.pt` at `steps=3` | 3 | 0.0 | `auto` (-> `consistency`) | Not selected (evaluated; lower held-out quality, worse production-style SSIM than teacher, latency gain small/inconsistent) |
+
+Mis-pairing caveat: the student at `steps=8` was not quality-measured, and the
+teacher at `steps=4` fails the quality gate.
+
+### Schedule convention and aligned-grid retrain (review blocker #2)
+
+Consistency training and inference use different indexing conventions, which
+was previously undocumented:
+
+- **Training:** `--n-timesteps N` means **N consistency transitions** over
+  **N+1 schedule points** `linspace(999, 0, N+1).round().long()`.
+- **Inference:** `--steps S` evaluates `consistency_x0` at **S grid points**
+  `linspace(999, 0, S)` (S-1 transitions plus the trivial `t=0` boundary).
+
+| Use | Value | Grid |
+|---|---:|---|
+| Training (`consistency_timestep_schedule(N)`) | `N=3` (default) | `[999, 666, 333, 0]` — 4 points, matches 4-step inference |
+| Training (`consistency_timestep_schedule(N)`) | `N=4` (original mismatched run) | `[999, 749, 500, 250, 0]` — 5 points |
+| Inference | `steps=4` | `[999, 666, 333, 0]` |
+| Inference | `steps=3` | `[999, 499, 0]` |
+| Inference (legacy DDIM) | `steps=8` | `[999, 856, 713, 570, 428, 285, 142, 0]` |
+
+Review resolution: the convention is documented in the
+`models/dit/train_consistency.py` module docstring, `consistency_timestep_schedule`
+docstring, and `--n-timesteps` CLI help; `models/dit/refine.py` cross-references
+it; `DEFAULT_N_TIMESTEPS` is now `3`; and
+`test_consistency_schedule_convention_matches_four_step_inference` locks the
+equality `consistency_timestep_schedule(3) == linspace(999, 0, steps=4)`.
+The student was also retrained on the aligned grid (`n_timesteps=3`, same
+2000 steps / batch 32 / lr `3e-5` / seed 42 / EMA `0.995` / `sigma_data=0.7` /
+teacher / train episodes) and is now the official `dit_hm3d_cd.pt`; the earlier
+`n_timesteps=4` checkpoint is archived locally as `dit_hm3d_cd_n4.pt`.
+
+| Training run (RTX 4060, 2000 steps, seed 42) | Training schedule | Held-out 4-step full PSNR / SSIM | Held-out 4-step hole PSNR / SSIM | Rollout H=30 latent MSE / drift | Rollout H=100 latent MSE / drift | Production-style full / hole SSIM |
+|---|---|---|---|---|---|---|
+| Mismatched `n_timesteps=4` (archived `dit_hm3d_cd_n4.pt`, SHA `0b10461b...`) | `[999, 749, 500, 250, 0]` | 21.1304 dB / 0.756372 | 15.5344 dB / 0.267235 | `0.492733 ± 0.047553` / `0.177494 ± 0.005143` | `0.521626 ± 0.075691` / `0.182654 ± 0.014270` | 0.446259 / -0.082608 |
+| **Aligned `n_timesteps=3` (official `dit_hm3d_cd.pt`, SHA `bd32c7d6...`)** | **`[999, 666, 333, 0]`** | **21.8195 dB / 0.768787** | **16.3473 dB / 0.337820** | **`0.478557 ± 0.073141` / `0.086535 ± 0.020720`** | **`0.618420 ± 0.148316` / `0.156827 ± 0.066466`** | **0.458313 / -0.058434** |
+
+The aligned-grid retrain is better on held-out 4-step eval, production-style
+quality, and H=30 rollout latent MSE/drift; the H=100 rollout is mixed (higher
+latent MSE/drift and lower full-frame PSNR `13.45` vs `14.56 dB`, but higher
+full-frame SSIM `0.3122` vs `0.1781`). Final training losses (`0.363047` for
+n3 vs `0.222450` for n4) are not comparable because the schedule grids differ.
+Decision: adopt the aligned-grid checkpoint as official and re-run all official
+evidence on it (numbers below).
+
+### Host and package versions
+
+- Host: WSL2 Ubuntu 22.04, conda environment `worldforge311`
+- Python: `3.11.18`
+- GPU: NVIDIA GeForce RTX 4060 Laptop GPU, `8188 MiB`
+- Packages: `torch 2.4.1+cu121`, `torchvision 0.19.1+cu121`,
+  `transformers 4.57.6`
+- Split: recorded minival held-out subset `val` (`ep_1022`-`ep_1030`,
+  9 episodes, 504 windows); no held-out data used for training
+- Training data for the student: 21 train-split episodes (`ep_1001`-`ep_1021`,
+  1,176 `N=4` context windows; `N=4` here is the context length, distinct from
+  `n_timesteps=3` transitions)
+
+### Official consistency student checkpoint
+
+The production distillation script is `models/dit/train_consistency.py`
+(`python -m models.dit.train_consistency`). Command used for the official
+aligned-grid student:
+
+```bash
+conda activate worldforge311
+python -u -m models.dit.train_consistency \
+  --device cuda --steps 2000 --batch-size 32 --lr 3e-5 --seed 42 \
+  --n-timesteps 3 --ema-decay 0.995 --sigma-data 0.7 --log-every 100 \
+  --out-dir models/checkpoints --checkpoint-name dit_hm3d_cd_n3.pt
+```
+
+The saved `dit_hm3d_cd_n3.pt` was then copied to `models/checkpoints/dit_hm3d_cd.pt`
+(same bytes/SHA256); the previous `n_timesteps=4` checkpoint was archived as
+`dit_hm3d_cd_n4.pt`. Training log excerpt (`retrain_n3.log`, gitignored
+scratch):
+
+```text
+teacher=models/checkpoints/dit_hm3d.pt step=5000 params=7,395,344 train_windows=1176 episodes=21
+CD schedule (4 points): [999, 666, 333, 0]
+step=0001/2000 loss=15.097243 elapsed=1.3s (1.257s/step)
+step=0100/2000 loss=1.689183 elapsed=22.8s (0.228s/step)
+step=1800/2000 loss=0.315234 elapsed=396.0s (0.220s/step)
+step=1900/2000 loss=0.425725 elapsed=417.9s (0.220s/step)
+step=2000/2000 loss=0.363047 elapsed=440.2s (0.220s/step)
+Saved consistency checkpoint: models/checkpoints/dit_hm3d_cd_n3.pt (59,237,952 bytes / 56.49 MB) train_s=440.2
+```
+
+Official student identity (local gitignored path
+`models/checkpoints/dit_hm3d_cd.pt`; not committed):
+
+- Size: `59,237,952` bytes (`56.49 MB`)
+- SHA256:
+  `bd32c7d6050ab25ebcf7afe3c8b5d07442633eff3340aae17a5c2883522e053c`
+- Metadata: `step=2000`, `seed=42`, `episodes=21`, `sampler=consistency`,
+  `sigma_data=0.7`, `teacher_checkpoint=models/checkpoints/dit_hm3d.pt`,
+  `teacher_step=5000`, `student_steps=2000`, `n_timesteps=3`,
+  `schedule=[999, 666, 333, 0]` (matches the 4-step inference grid),
+  `lr=3e-05`, `batch_size=32`, `ema_decay=0.995`,
+  `final_loss=0.363046795129776`, `train_s=440.196080742`
+- `load_checkpoint(..., device="cuda")` attaches
+  `refinement_sampler=consistency` and `consistency_sigma_data=0.7`
+- Reload and action swap:
+
+```text
+Checkpoint: models/checkpoints/dit_hm3d_cd.pt (59,237,952 bytes)
+Metadata: step=2000, seed=42, episodes=21
+Config: {'in_channels': 4, 'latent_size': 16, 'patch_size': 2, 'context_frames': 4, 'max_context_frames': 16, 'num_actions': 8, 'hidden_dim': 256, 'depth': 6, 'num_heads': 8, 'mlp_ratio': 4.0, 'dropout': 0.0, 'prediction_type': 'epsilon'}
+Reload check: exact_match=True, eval_shape=(1, 4, 16, 16), eval_mean=-0.014898
+Action swap (3 vs 4): out_a_mean=-0.014898, out_b_mean=-0.018008, max_abs_diff=0.156218, mean_abs_diff=0.038561, l2_diff=1.566666
+```
+
+Legacy checkpoints without `sampler`/`sigma_data` default to `ddim`/`0.7`;
+training checkpoints written by `models/dit/train.py` record
+`"sampler": "ddim"`.
+
+### Held-out HM3D evaluation on RTX 4060
+
+Official student, 4-step consistency:
+
+```bash
+python -m models.dit.eval_hm3d \
+  --checkpoint models/checkpoints/dit_hm3d_cd.pt \
+  --split val --batch-size 16 --eval-refine-samples 9 \
+  --steps 4 --device cuda --seed 42
+```
+
+Verbatim output:
+
+```text
+Checkpoint: models/checkpoints/dit_hm3d_cd.pt (step=2000, train_episodes=21)
+Held-out split=val: episodes=9, windows=504, device=cuda:0, history_noise_std=0.0
+Held-out diffusion MSE loss: mean=0.176459, std=0.280961 (1.10s)
+Masked hole refinement (9 samples, hole_fraction=25.00%, steps=4, sampler=consistency): dit_refine_mean=40.93 ms | dit_refine_median=27.20 ms | total_elapsed=4926.80 ms
+Full vs VAE-decoded target: PSNR=21.8195 dB | SSIM=0.768787
+Hole vs VAE-decoded target: PSNR=16.3473 dB | SSIM=0.337820
+Full vs raw HM3D frame:     PSNR=20.4381 dB | SSIM=0.637942
+Hole vs raw HM3D frame:     PSNR=16.2068 dB | SSIM=0.324169
+```
+
+Official student, 3-step consistency (recorded for completeness; not selected):
+
+```bash
+python -m models.dit.eval_hm3d \
+  --checkpoint models/checkpoints/dit_hm3d_cd.pt \
+  --split val --batch-size 16 --eval-refine-samples 9 \
+  --steps 3 --device cuda --seed 42
+```
+
+Verbatim output:
+
+```text
+Checkpoint: models/checkpoints/dit_hm3d_cd.pt (step=2000, train_episodes=21)
+Held-out split=val: episodes=9, windows=504, device=cuda:0, history_noise_std=0.0
+Held-out diffusion MSE loss: mean=0.176459, std=0.280961 (1.01s)
+Masked hole refinement (9 samples, hole_fraction=25.00%, steps=3, sampler=consistency): dit_refine_mean=30.27 ms | dit_refine_median=21.77 ms | total_elapsed=4330.81 ms
+Full vs VAE-decoded target: PSNR=21.6876 dB | SSIM=0.758805
+Hole vs VAE-decoded target: PSNR=16.2450 dB | SSIM=0.334647
+Full vs raw HM3D frame:     PSNR=20.3985 dB | SSIM=0.632668
+Hole vs raw HM3D frame:     PSNR=16.0860 dB | SSIM=0.321117
+```
+
+Selection screen (scratch student, same protocol and seed, before the official
+retrain) and official confirmation:
+
+| Path | Full vs VAE PSNR / SSIM | Hole vs VAE PSNR / SSIM | Hole vs raw PSNR / SSIM |
+|---|---:|---:|---:|
+| Day 16 8-step DDIM teacher | 19.2619 dB / 0.695431 | 13.8064 dB / 0.220720 | 13.6508 dB / 0.213507 |
+| Day 16 4-step DDIM teacher | 18.0371 dB / 0.615953 | 12.9755 dB / 0.228667 | 12.8355 dB / 0.219445 |
+| Scratch 4-step consistency student | 21.1558 dB / 0.756575 | 15.5602 dB / 0.268365 | 15.4495 dB / 0.257811 |
+| Scratch 3-step consistency student | 20.6978 dB / 0.746756 | 15.0666 dB / 0.236823 | 14.8961 dB / 0.226949 |
+| **Official 4-step consistency student (aligned grid)** | **21.8195 dB / 0.768787** | **16.3473 dB / 0.337820** | **16.2068 dB / 0.324169** |
+| Official 3-step consistency student (not selected) | 21.6876 dB / 0.758805 | 16.2450 dB / 0.334647 | 16.0860 dB / 0.321117 |
+
+The official 4-step student beats the 8-step DDIM teacher by `+2.5576 dB`
+full-frame PSNR / `+0.073356` SSIM and `+2.5409 dB` hole PSNR / `+0.117100`
+hole SSIM on this protocol. Scratch 1-2-step students failed the gate (best
+1-step full PSNR `17.03 dB`, hole PSNR `11.56 dB`, hole SSIM `0.0957`) and are
+not part of the shipped path.
+
+### Production-style held-out check (real `HoleRefiner`)
+
+Protocol: 9 held-out `val` samples, target VAE frame at `128x128` with the right
+half painted renderer background `(12, 13, 14)`, through real `HoleRefiner`
+(`128` resize -> SDVAE encode -> refine -> SDVAE decode -> hole-only composite),
+seed 42, action `TURN_LEFT`. This is fidelity under production conditioning on
+held-out latents, **not** ground-truth quality on real rendered holes.
+
+| Path (official aligned-grid student for consistency rows) | Full vs VAE PSNR / SSIM | Hole vs VAE PSNR / SSIM |
+|---|---:|---:|
+| 8-step DDIM teacher | 10.0963 dB / 0.448467 | 7.0860 dB / -0.079321 |
+| 4-step DDIM teacher | 9.7326 dB / 0.431530 | 6.7223 dB / -0.110008 |
+| **4-step consistency student** | **11.9645 dB / 0.458313** | **8.9542 dB / -0.058434** |
+| 3-step consistency student (not selected) | 12.4054 dB / 0.412763 | 9.3952 dB / -0.157345 |
+
+Hole SSIM remains negative for every path under this ~50% hole protocol; the
+4-step student's full and hole SSIM are slightly better (less negative for the
+hole) than the 8-step teacher, while 3-step SSIM is clearly worse than the
+teacher despite higher hole PSNR. Do not claim good production hole SSIM or
+ground-truth real-hole quality.
+
+### 30/100-step rollout on RTX 4060
+
+Commands:
+
+```bash
+python -m models.dit.rollout_eval \
+  --checkpoint models/checkpoints/dit_hm3d_cd.pt \
+  --rollout-horizons 30 100 --split val --steps 4 --device cuda --seed 42
+python -m models.dit.rollout_eval \
+  --checkpoint models/checkpoints/dit_hm3d.pt \
+  --rollout-horizons 30 100 --split val --steps 8 --device cuda --seed 42
+```
+
+Verbatim output (student 4-step consistency):
+
+```text
+Checkpoint: models/checkpoints/dit_hm3d_cd.pt (step=2000, host=DESKTOP-OUTK604, device=cuda:0)
+Split=val (9 eps), start_idx=3, steps=4, sampler=consistency, post_gt_policy=repeat_last, history_noise_std=0.0, seed=42 (47.17s)
+[H=30] grounded_steps=30 unsupervised=0 executed_steps=4 | latent_mse=0.478557±0.073141 | drift=0.086535±0.020720
+      vs VAE: full=(14.93 dB, 0.2955) | 25%-region=(15.87 dB, 0.3676)
+      vs RAW: full=(14.75 dB, 0.2805) | 25%-region=(15.73 dB, 0.3539)
+[H=100] grounded_steps=56 unsupervised=44 executed_steps=4 | latent_mse=0.618420±0.148316 | drift=0.156827±0.066466
+      vs VAE: full=(13.45 dB, 0.3122) | 25%-region=(14.19 dB, 0.3595)
+      vs RAW: full=(13.30 dB, 0.2963) | 25%-region=(14.06 dB, 0.3442)
+```
+
+Verbatim output (teacher 8-step DDIM):
+
+```text
+Checkpoint: models/checkpoints/dit_hm3d.pt (step=5000, host=DESKTOP-OUTK604, device=cuda:0)
+Split=val (9 eps), start_idx=3, steps=8, sampler=ddim, post_gt_policy=repeat_last, history_noise_std=0.0, seed=42 (65.80s)
+[H=30] grounded_steps=30 unsupervised=0 executed_steps=8 | latent_mse=1.845455±0.516533 | drift=1.860918±0.434118
+      vs VAE: full=(10.92 dB, 0.0909) | 25%-region=(11.15 dB, 0.1062)
+      vs RAW: full=(10.86 dB, 0.0874) | 25%-region=(11.11 dB, 0.1032)
+[H=100] grounded_steps=56 unsupervised=44 executed_steps=8 | latent_mse=2.288544±0.409806 | drift=2.958550±0.696026
+      vs VAE: full=(9.45 dB, 0.0574) | 25%-region=(9.65 dB, 0.0693)
+      vs RAW: full=(9.40 dB, 0.0551) | 25%-region=(9.61 dB, 0.0672)
+```
+
+Teacher quality metrics reproduce Day 15/17 exactly; wall-clock varies between
+runs. On this rollout protocol the 4-step consistency student is far closer to
+the recorded trajectory than the 8-step DDIM teacher.
+
+### History-noise ablation on RTX 4060
+
+Teacher `dit_hm3d.pt`, 8-step DDIM, `val`, seed 42, same rollout protocol:
+
+| `history_noise_std` | H=30 latent MSE | H=30 drift | H=100 latent MSE | H=100 drift |
+|---:|---:|---:|---:|---:|
+| `0.0` | `1.845455 ± 0.516533` | `1.860918 ± 0.434118` | `2.288544 ± 0.409806` | `2.958550 ± 0.696026` |
+| `0.05` | `1.835543 ± 0.503137` | `1.861266 ± 0.440735` | `2.268622 ± 0.380464` | `2.960844 ± 0.724381` |
+
+Conclusion: keep `history_noise_std=0.0`; `0.05` gives only marginal latent-MSE
+change and slightly worse drift.
+
+### Production-wired latency on RTX 4060
+
+Interleaved benchmark, 12 rounds per config, real uploaded production scene
+`turn_left` frame (`512x512`, pixel hole fraction `0.4766`), real `HoleRefiner`
++ production `refine_latents` (no monkeypatch), official student checkpoint,
+warm-up before timing:
+
+| Config | `refine_ms` median (mean) | `elapsed_ms` median (mean) | Wall+sync median (mean) |
+|---|---:|---:|---:|
+| 8-step DDIM teacher | 58.28 ms (60.46) | 120.70 ms (126.83) | 132.78 ms (141.19) |
+| 4-step DDIM teacher | 34.72 ms (37.48) | 91.15 ms (99.08) | 104.19 ms (113.19) |
+| **4-step consistency student** | **36.85 ms (38.45)** | **101.68 ms (104.31)** | **114.76 ms (117.40)** |
+| 3-step consistency student (not selected) | 28.43 ms (33.12) | 92.79 ms (96.31) | 106.34 ms (110.46) |
+
+Versus the 8-step DDIM teacher in this run, the 4-step consistency student
+reduces median `refine_ms` by `36.8%`, median `elapsed_ms` by `15.8%`, and
+median wall+sync by `13.6%` (`~1.16x` median wall speedup; mean wall reduction
+`16.9%` / `~1.20x`). An earlier official run with the mismatched `n_timesteps=4`
+checkpoint measured `38.79 ms` refine median / `107.37 ms` elapsed median /
+`120.81 ms` wall vs `75.62 ms` / `154.93 ms` / `168.68 ms` for the teacher
+(`~1.40x` median wall), and an even earlier scratch-student run measured
+`~1.21x` wall. Laptop 4060 timings are noisy across runs (even the teacher's
+median `refine_ms` moved from `75.62` to `58.28 ms`); the honest summary is
+**~1.15-1.4x total median speedup**, with the refine loop roughly `1.6-1.8x`
+faster, **not 2x end-to-end**. The 3-step vs 4-step difference is small and
+inconsistent across runs (earlier run: 3-step slower at `139.16` vs `120.81 ms`
+median wall; this run: `106.34` vs `114.76 ms`), so 4-step is selected on
+quality.
+
+### Live WebRTC acceptance on RTX 4060
+
+Scratch script `backend/uploads/distill_test/live_webrtc_acceptance.py` (gitignored)
+starts a real `uvicorn backend.app.main:app` subprocess with the paired env
+config (`WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_cd.pt`,
+`WORLDFORGE_NUM_INFERENCE_STEPS=4`, `WORLDFORGE_HISTORY_NOISE_STD=0.0`,
+`WORLDFORGE_REFINEMENT_SAMPLER=auto`), activates an uploaded scene via
+`GET /api/scenes/{id}/scene`, negotiates a real aiortc offer/video/DataChannel,
+receives frames, sends `TURN_LEFT`, and checks ack, metadata, and observed-region
+geometry against the rendered turned frame. Re-run with the aligned-grid
+official checkpoint (SHA256 `bd32c7d6...`).
+
+Key fields from `backend/uploads/distill_test/live_webrtc_acceptance.json`
+(device `NVIDIA GeForce RTX 4060 Laptop GPU`; omitted fields include port,
+scene id, and frame indices):
+
+```json
+{
+  "settings": {
+    "checkpoint": "models/checkpoints/dit_hm3d_cd.pt",
+    "num_inference_steps": 4,
+    "history_noise_std": 0.0,
+    "refinement_sampler": "auto"
+  },
+  "probe": {
+    "health": {"status": "ok", "service": "worldforge-backend", "version": "0.1.0"},
+    "active_scene_http_status": 200,
+    "scene_ready": true,
+    "frames_received": 30,
+    "ack_accepted": true,
+    "initial_pending_seen": true,
+    "last_frame_metadata": {
+      "action": "TURN_LEFT",
+      "pixel_shape": [512, 512],
+      "generated": {
+        "filled": true,
+        "reason": "refined",
+        "pixel_fraction": 0.4766082763671875,
+        "latent_fraction": 0.546875,
+        "bbox": [0, 0, 389, 512]
+      },
+      "elapsed_ms": 2502.812,
+      "refine_ms": 881.794,
+      "num_inference_steps": 4,
+      "sampler": "consistency",
+      "seed": 42
+    },
+    "refined_metadata_contract_ok": true,
+    "frame_shape": [512, 512, 3],
+    "observed_mean_abs_diff_vs_render": 1.838622294782465,
+    "geometry_observed_region_sanity_ok": true,
+    "json_serializable": true
+  },
+  "ok": true
+}
+```
+
+The live probe was the first refined turn after upload/activation, so its
+`refine_ms=881.794` is not steady-state latency; use the warm production-wired
+benchmark above for latency. Refined frame saved to
+`backend/uploads/distill_test/live_turn_frame.png`.
+
+### Browser acceptance (headless Chrome via Playwright)
+
+Scratch script `backend/uploads/distill_test/browser_acceptance.py` uploaded
+`backend/uploads/sample/source.png` through the real Vite frontend
+(`http://localhost:5173`) talking to the real backend configured with the same
+paired student env config; Chrome `159.0.0.0` headless on Windows. Key fields
+from `backend/uploads/distill_test/browser_acceptance.json` (browser shown as
+the user-agent version string; `photoStatus` omitted for brevity):
+
+```json
+{
+  "browser": "HeadlessChrome/159.0.0.0",
+  "upload_ok": true,
+  "initial": {
+    "connectionState": "connected",
+    "status": {"Sequence": "0", "Last acknowledgement": "waiting", "Stream": "receiving"},
+    "canvasVisibility": "visible",
+    "videoReadyState": 4,
+    "stats": "FPS\n10 FPS\nLATENCY\n16 ms\nCONNECTION\nconnected\nACTION\n—\nFRAMES\n211"
+  },
+  "action_sent": "a -> TURN_LEFT",
+  "after_turn_left": {
+    "connectionState": "connected",
+    "status": {"Sequence": "1", "Last acknowledgement": "accepted", "Stream": "receiving"},
+    "canvasVisibility": "visible",
+    "videoReadyState": 4,
+    "stats": "FPS\n10 FPS\nLATENCY\n23 ms\nCONNECTION\nconnected\nACTION\n—\nFRAMES\n611",
+    "generatedLabel": "Generated region · 48% of view\ngenerated (DiT hole refinement; unobserved regions synthesized, not ground truth)",
+    "generatedState": "generated",
+    "alerts": []
+  },
+  "page_errors": [],
+  "console_errors": [],
+  "ok": true
+}
+```
+
+Screenshots captured in that run:
+`backend/uploads/distill_test/browser_acceptance_connected.png` (initial
+streaming canvas) and `backend/uploads/distill_test/browser_acceptance_turn_left.png`
+(after `TURN_LEFT` with generated-region label). The Vite dev server used
+`VITE_SIGNALING_URL` pointing at the WSL backend; both servers were stopped
+after the capture. The capture had no page or console errors.
+
+### Review fixes applied for PR #64
+
+1. **Stale/false doc claims:** Day 17 selection is marked superseded by Day 18;
+   the stale Day 17 `32 passed` pytest line is replaced with the current
+   re-run; the external `team/week3/depth-quality-test.md` link is removed; the
+   Day 17 follow-up "consistency distillation still absent / refine_latents
+   defaults to 10" blocker is marked resolved by PR #64; and this section no
+   longer says "uncommitted / no push/PR update".
+2. **Schedule convention mismatch:** documented above and in
+   `models/dit/train_consistency.py` / `models/dit/refine.py`, locked by a unit
+   test, and resolved by retraining on the aligned `n_timesteps=3` schedule and
+   re-running official evidence on that checkpoint.
+3. **3-step overclaim:** all "documented faster alternative" / "viable
+   alternative" wording is removed from tracked docs and the team brief;
+   official 3-step held-out and production-style results are recorded above and
+   3-step is explicitly not selected.
+
+### Verification and artifact checks
+
+```text
+$ python -m pytest models/dit/tests -q
+46 passed in 25.17s
+
+$ python -m pytest backend/tests models/dit/tests -q
+229 passed, 1 warning in 25.97s
+
+$ ruff check models backend/app backend/tests
+All checks passed!
+
+$ python -m models.dit.checkpoint --checkpoint models/checkpoints/dit_hm3d_cd.pt --latents dataset/processed/latents/ep_1022.npz --device cuda --seed 42
+Checkpoint: models/checkpoints/dit_hm3d_cd.pt (59,237,952 bytes)
+Metadata: step=2000, seed=42, episodes=21
+Config: {'in_channels': 4, 'latent_size': 16, 'patch_size': 2, 'context_frames': 4, 'max_context_frames': 16, 'num_actions': 8, 'hidden_dim': 256, 'depth': 6, 'num_heads': 8, 'mlp_ratio': 4.0, 'dropout': 0.0, 'prediction_type': 'epsilon'}
+Reload check: exact_match=True, eval_shape=(1, 4, 16, 16), eval_mean=-0.014898
+Action swap (3 vs 4): out_a_mean=-0.014898, out_b_mean=-0.018008, max_abs_diff=0.156218, mean_abs_diff=0.038561, l2_diff=1.566666
+```
+
+Artifact checks:
+
+```text
+$ git check-ignore -v models/checkpoints/dit_hm3d_cd.pt
+.gitignore:26:models/checkpoints/	models/checkpoints/dit_hm3d_cd.pt
+
+$ git ls-files models/checkpoints dataset/processed/latents backend/uploads
+(empty)
+```
+
+Scratch evidence under gitignored `backend/uploads/distill_test/` includes the
+official checkpoint verification, 4-step and 3-step eval/rollout logs,
+production-style quality JSON, wired latency JSON, live WebRTC JSON/frame,
+browser JSON/screenshots, and the aligned-grid training log. The checkpoint
+remains local/gitignored and is not committed; checkpoint
+distribution/handoff is still an open team item. The Day 18 productionization
+commit `2f5d930` is on `Bhargav`; PR #64 is open against `main` (not merged).
+Review fixes (schedule convention/test, aligned-grid official checkpoint and
+re-measured evidence, 3-step demotion, stale-doc corrections) are follow-up
+commits on the same `Bhargav` branch / PR #64.
+
+### Not measured
+
+- Official HM3D `val` split: not downloaded; evidence uses the recorded minival
+  held-out subset (`ep_1022`-`ep_1030`).
+- Real rendered-hole ground-truth quality: not measured (no ground truth exists
+  for real disocclusion holes); production-style held-out hole SSIM is negative
+  for every method.
+- Student at non-paired settings such as `steps=8`: not measured. 3-step
+  consistency rollout (30/100-step) was not measured; its held-out eval and
+  production-style quality were measured and are recorded above. Teacher at
+  `steps=4`: fails the quality gate on the 25% hole protocol.
+- Rollouts beyond `H=100` and per-episode rollout breakdown: not measured/printed.
+- CPU fallback gate: out of scope (production/testing is RTX 4060 only); repo
+  tests still use tiny CPU synthetic models.
+- Manual human browser session, non-Chromium browsers, mobile/touch, and
+  perceptual quality of generated holes in the browser: not measured. Browser
+  acceptance is automation-verified label/metadata/stream behavior, not human
+  visual QC.
+- Steady-state live end-to-end action RTT in the browser: not measured; the
+  production-wired `HoleRefiner` benchmark is the latency evidence.

@@ -10,6 +10,7 @@ import pytest
 import torch
 
 from models.dit.checkpoint import load_checkpoint
+from models.dit.model import ActionConditionedDiT, DiTConfig
 from models.dit.refine import (
     GENERATED_REGION_LABEL,
     decode_refined_frame,
@@ -275,3 +276,185 @@ def test_num_inference_steps_controls_denoising_loop_and_metadata(tmp_path: Path
 
     assert not torch.allclose(outputs_by_steps[8], outputs_by_steps[2])
     assert not torch.allclose(outputs_by_steps[8], outputs_by_steps[4])
+
+
+def test_library_default_steps_match_eval_and_backend_default() -> None:
+    torch.manual_seed(0)
+    model = ActionConditionedDiT(
+        DiTConfig(
+            hidden_dim=32,
+            depth=1,
+            num_heads=4,
+            mlp_ratio=2.0,
+            context_frames=4,
+        )
+    ).eval()
+    ctx = torch.randn(1, 4, 4, 16, 16)
+    obs = torch.randn(1, 4, 16, 16)
+    hole = torch.ones((16, 16), dtype=torch.bool)
+
+    res = refine_latents(model, ctx, 3, hole, observed_latent=obs, seed=5)
+
+    assert res["renderer_metadata"]["num_inference_steps"] == 8
+    assert res["renderer_metadata"]["sampler"] == "ddim"
+
+
+def test_consistency_sampler_from_model_metadata_and_overrides() -> None:
+    torch.manual_seed(0)
+    model = ActionConditionedDiT(
+        DiTConfig(
+            hidden_dim=32,
+            depth=1,
+            num_heads=4,
+            mlp_ratio=2.0,
+            context_frames=4,
+        )
+    ).eval()
+    recorded_timesteps: list[int] = []
+    orig_forward = model.forward
+
+    def _recording_forward(*args, **kwargs):
+        recorded_timesteps.append(int(kwargs["timestep"][0].item()))
+        return orig_forward(*args, **kwargs)
+
+    model.forward = _recording_forward  # type: ignore[method-assign]
+    ctx = torch.randn(4, 4, 16, 16)
+    obs = torch.randn(4, 16, 16)
+    hole = torch.zeros((16, 16), dtype=torch.bool)
+    hole[:, 12:] = True
+
+    r_ddim = refine_latents(
+        model, ctx, 3, hole, observed_latent=obs, num_inference_steps=4, seed=42
+    )
+    assert recorded_timesteps == torch.linspace(
+        DEFAULT_NUM_TIMESTEPS - 1, 0, steps=4, dtype=torch.int64
+    ).tolist()
+    assert r_ddim["renderer_metadata"]["sampler"] == "ddim"
+    assert "sigma_data" not in r_ddim["renderer_metadata"]
+
+    model.refinement_sampler = "consistency"
+    model.consistency_sigma_data = 0.7
+    recorded_timesteps.clear()
+    r_cons = refine_latents(
+        model, ctx, 3, hole, observed_latent=obs, num_inference_steps=4, seed=42
+    )
+    assert recorded_timesteps == torch.linspace(
+        DEFAULT_NUM_TIMESTEPS - 1, 0, steps=4, dtype=torch.int64
+    ).tolist()
+    assert r_cons["renderer_metadata"]["sampler"] == "consistency"
+    assert r_cons["renderer_metadata"]["sigma_data"] == pytest.approx(0.7)
+    assert r_cons["renderer_metadata"]["num_inference_steps"] == 4
+    assert r_cons["renderer_metadata"]["history_noise_std"] == 0.0
+    assert torch.equal(r_cons["refined_latent"][:, ~hole], obs[:, ~hole])
+    assert not torch.allclose(r_cons["refined_latent"], r_ddim["refined_latent"])
+
+    r_cons_repeat = refine_latents(
+        model, ctx, 3, hole, observed_latent=obs, num_inference_steps=4, seed=42
+    )
+    assert torch.equal(r_cons["refined_latent"], r_cons_repeat["refined_latent"])
+    r_other_seed = refine_latents(
+        model, ctx, 3, hole, observed_latent=obs, num_inference_steps=4, seed=43
+    )
+    assert not torch.allclose(r_cons["refined_latent"], r_other_seed["refined_latent"])
+    r_other_action = refine_latents(
+        model, ctx, 4, hole, observed_latent=obs, num_inference_steps=4, seed=42
+    )
+    assert not torch.allclose(
+        r_cons["refined_latent"], r_other_action["refined_latent"]
+    )
+    r_sigma = refine_latents(
+        model,
+        ctx,
+        3,
+        hole,
+        observed_latent=obs,
+        num_inference_steps=4,
+        seed=42,
+        sigma_data=0.5,
+    )
+    assert r_sigma["renderer_metadata"]["sigma_data"] == pytest.approx(0.5)
+    assert not torch.allclose(r_cons["refined_latent"], r_sigma["refined_latent"])
+    r_noise = refine_latents(
+        model,
+        ctx,
+        3,
+        hole,
+        observed_latent=obs,
+        num_inference_steps=4,
+        seed=42,
+        history_noise_std=0.25,
+    )
+    assert r_noise["renderer_metadata"]["history_noise_std"] == pytest.approx(0.25)
+    assert torch.equal(r_noise["refined_latent"][:, ~hole], obs[:, ~hole])
+    assert not torch.allclose(r_cons["refined_latent"], r_noise["refined_latent"])
+
+    # Explicit sampler overrides checkpoint metadata and reproduces DDIM exactly.
+    r_override = refine_latents(
+        model,
+        ctx,
+        3,
+        hole,
+        observed_latent=obs,
+        num_inference_steps=4,
+        seed=42,
+        sampler="ddim",
+    )
+    assert r_override["renderer_metadata"]["sampler"] == "ddim"
+    assert "sigma_data" not in r_override["renderer_metadata"]
+    assert torch.equal(r_override["refined_latent"], r_ddim["refined_latent"])
+
+    with pytest.raises(ValueError, match="sampler"):
+        refine_latents(
+            model, ctx, 3, hole, observed_latent=obs, sampler="euler"
+        )
+    with pytest.raises(ValueError, match="sigma_data"):
+        refine_latents(
+            model, ctx, 3, hole, observed_latent=obs, sigma_data=0.0
+        )
+    with pytest.raises(ValueError, match="sigma_data"):
+        refine_latents(
+            model, ctx, 3, hole, observed_latent=obs, sigma_data=float("nan")
+        )
+    with pytest.raises(TypeError, match="sigma_data"):
+        refine_latents(
+            model, ctx, 3, hole, observed_latent=obs, sigma_data=True
+        )
+
+    # Batched context stays supported.
+    torch.manual_seed(1)
+    ctx_b = torch.randn(2, 4, 4, 16, 16)
+    obs_b = torch.randn(2, 4, 16, 16)
+    batched = refine_latents(
+        model,
+        ctx_b,
+        torch.tensor([3, 4], dtype=torch.int64),
+        hole,
+        observed_latent=obs_b,
+        num_inference_steps=2,
+        seed=7,
+    )
+    assert batched["refined_latent"].shape == (2, 4, 16, 16)
+    assert torch.equal(batched["refined_latent"][:, :, ~hole], obs_b[:, :, ~hole])
+
+    # Explicit consistency on a legacy plain model without metadata works too.
+    plain = ActionConditionedDiT(
+        DiTConfig(
+            hidden_dim=32,
+            depth=1,
+            num_heads=4,
+            mlp_ratio=2.0,
+            context_frames=4,
+        )
+    ).eval()
+    r_plain_cons = refine_latents(
+        plain,
+        ctx,
+        3,
+        hole,
+        observed_latent=obs,
+        num_inference_steps=3,
+        seed=42,
+        sampler="consistency",
+    )
+    assert r_plain_cons["renderer_metadata"]["sampler"] == "consistency"
+    assert r_plain_cons["renderer_metadata"]["num_inference_steps"] == 3

@@ -59,6 +59,7 @@ def test_train_step_loss_and_checkpoint_save(tmp_path: Path) -> None:
     assert payload["final_loss"] == losses[-1]
     assert payload["episodes"] == ["ep_1001"]
     assert "model_state_dict" in payload
+    assert payload["sampler"] == "ddim"
     assert payload["config"]["hidden_dim"] == 32
 
 
