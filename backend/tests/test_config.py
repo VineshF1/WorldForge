@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 import backend.app.main as main_module
 from backend.app.config import Settings, get_settings
+from backend.app.refinement import RefinementPairingError
 
 
 @pytest.fixture(autouse=True)
@@ -131,3 +132,59 @@ def test_lifespan_preload_uses_configured_dit_settings(tmp_path, monkeypatch):
         "sampler": "consistency",
     }
     assert preloaded == [True]
+
+
+def test_lifespan_preload_uses_paired_student_env_config(tmp_path, monkeypatch):
+    checkpoint = tmp_path / "dit_hm3d_cd.pt"
+    checkpoint.write_bytes(b"unused")
+    monkeypatch.setenv("WORLDFORGE_DIT_CHECKPOINT", str(checkpoint))
+    monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "4")
+    monkeypatch.setenv("WORLDFORGE_HISTORY_NOISE_STD", "0.0")
+    monkeypatch.setenv("WORLDFORGE_REFINEMENT_SAMPLER", "auto")
+    get_settings.cache_clear()
+    captured: dict[str, object] = {}
+    preloaded: list[bool] = []
+
+    class SpyRefiner:
+        def __init__(self, **kwargs: object) -> None:
+            captured.update(kwargs)
+
+        def preload(self) -> None:
+            preloaded.append(True)
+
+    monkeypatch.setattr(main_module, "HoleRefiner", SpyRefiner)
+
+    with TestClient(main_module.app):
+        pass
+
+    assert captured == {
+        "checkpoint_path": checkpoint,
+        "num_inference_steps": 4,
+        "history_noise_std": 0.0,
+        "sampler": "auto",
+    }
+    assert preloaded == [True]
+
+
+def test_lifespan_rejects_mispaired_refinement_config(tmp_path, monkeypatch):
+    checkpoint = tmp_path / "dit_hm3d_cd.pt"
+    checkpoint.write_bytes(b"unused")
+    monkeypatch.setenv("WORLDFORGE_DIT_CHECKPOINT", str(checkpoint))
+    monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "8")
+    monkeypatch.setenv("WORLDFORGE_REFINEMENT_SAMPLER", "consistency")
+    get_settings.cache_clear()
+
+    class MispairedRefiner:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def preload(self) -> None:
+            raise RefinementPairingError("mis-paired refinement config")
+
+    monkeypatch.setattr(main_module, "HoleRefiner", MispairedRefiner)
+
+    with (
+        pytest.raises(RefinementPairingError, match="mis-paired"),
+        TestClient(main_module.app),
+    ):
+        pass

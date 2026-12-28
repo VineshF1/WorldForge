@@ -58,6 +58,24 @@ class ModelUnavailableError(RuntimeError):
     """The DiT checkpoint, VAE, or model modules are not available."""
 
 
+class RefinementPairingError(ValueError):
+    """The resolved sampler and inference step count are not a selected pair."""
+
+
+def _validate_sampler_step_pairing(sampler: str, num_inference_steps: int) -> None:
+    """Reject unmeasured or quality-gate-failing sampler/step pairings."""
+    if sampler == "consistency" and num_inference_steps != 4:
+        raise RefinementPairingError(
+            "mis-paired refinement config: the consistency student requires "
+            f"num_inference_steps=4, got {num_inference_steps}"
+        )
+    if sampler == "ddim" and num_inference_steps == 4:
+        raise RefinementPairingError(
+            "mis-paired refinement config: the legacy DDIM teacher cannot use "
+            "num_inference_steps=4 (fails the quality gate); use 8 steps"
+        )
+
+
 @dataclass(frozen=True)
 class RefinedFrame:
     """Composited output frame, masks, and JSON-serializable generation metadata."""
@@ -225,6 +243,9 @@ class HoleRefiner:
                 raise ValueError(
                     f"DiT latent_size must be {HOLE_LATENT_SIZE}, got {latent_size}"
                 )
+            _validate_sampler_step_pairing(
+                self._configured_sampler(model), self.num_inference_steps
+            )
         except ModelUnavailableError as exc:
             self._unavailable = str(exc)
             raise

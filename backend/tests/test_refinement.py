@@ -6,6 +6,7 @@ import asyncio
 import json
 import threading
 import time
+import types
 
 import numpy as np
 import pytest
@@ -23,7 +24,12 @@ from backend.app.refinement import (
     ModelUnavailableError,
     frame_metadata_message,
 )
-from backend.app.render import CameraPose, SceneGeometry, SceneVideoTrack
+from backend.app.render import (
+    CameraPose,
+    SceneGeometry,
+    SceneVideoTrack,
+    build_scene_track,
+)
 from backend.app.signaling import attach_frame_metadata
 
 BACKGROUND = (12, 13, 14)
@@ -608,6 +614,155 @@ def test_refiner_metadata_reports_configured_sampler_when_unfilled():
         .metadata["sampler"]
         == "ddim"
     )
+
+
+def test_mispaired_sampler_and_steps_are_rejected(monkeypatch):
+    monkeypatch.setattr(
+        refinement_module,
+        "_load_refinement_api",
+        lambda: {
+            "torch": None,
+            "load_checkpoint": None,
+            "decode_refined_frame": None,
+            "refine_latents": None,
+            "SDVAE": None,
+        },
+    )
+    vae = object()
+
+    def model(sampler: str) -> object:
+        return types.SimpleNamespace(
+            refinement_sampler=sampler,
+            config=types.SimpleNamespace(latent_size=16),
+        )
+
+    for sampler, steps, match in (
+        ("consistency", 8, "consistency student requires num_inference_steps=4"),
+        ("consistency", 3, "consistency student requires num_inference_steps=4"),
+        ("ddim", 4, "legacy DDIM teacher cannot use num_inference_steps=4"),
+    ):
+        refiner = HoleRefiner(
+            model=model(sampler), vae=vae, num_inference_steps=steps
+        )
+        with pytest.raises(ValueError, match=match):
+            refiner.preload()
+
+    HoleRefiner(
+        model=model("consistency"), vae=vae, num_inference_steps=4
+    ).preload()
+    HoleRefiner(model=model("ddim"), vae=vae, num_inference_steps=8).preload()
+
+
+def _write_renderable_scene(root):
+    from PIL import Image
+
+    from reconstruction.scene import build_scene
+
+    scene_id = "c" * 32
+    scene_dir = root / scene_id
+    scene_dir.mkdir(parents=True)
+    Image.new("RGB", (96, 72), (20, 40, 60)).save(scene_dir / "source.png")
+    rows, columns = np.mgrid[0:72, 0:96]
+    depth = ((columns / 95) * 0.6 + (rows / 71) * 0.4).astype(np.float32)
+    np.save(scene_dir / "depth.npy", depth)
+    build_scene(scene_dir, grid_long_side=16, texture_long_side=32, layers=3)
+    return scene_id
+
+
+def test_paired_env_config_build_scene_track_executes_four_step_consistency(
+    tmp_path, monkeypatch
+):
+    torch = pytest.importorskip("torch")
+    from backend.app.config import get_settings
+    from models.dit.model import ActionConditionedDiT, DiTConfig
+    from models.dit.refine import GENERATED_REGION_LABEL
+    from models.dit.smoke import DEFAULT_NUM_TIMESTEPS
+
+    scene_id = _write_renderable_scene(tmp_path)
+    checkpoint = tmp_path / "dit_hm3d_cd.pt"
+    checkpoint.write_bytes(b"unused")
+    monkeypatch.setenv("WORLDFORGE_DIT_CHECKPOINT", str(checkpoint))
+    monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "4")
+    monkeypatch.setenv("WORLDFORGE_HISTORY_NOISE_STD", "0.0")
+    monkeypatch.setenv("WORLDFORGE_REFINEMENT_SAMPLER", "auto")
+    monkeypatch.setattr(refinement_module, "_ENGINE_CACHE", {})
+    get_settings.cache_clear()
+
+    torch.manual_seed(0)
+    model = ActionConditionedDiT(
+        DiTConfig(
+            hidden_dim=32,
+            depth=1,
+            num_heads=4,
+            mlp_ratio=2.0,
+            context_frames=4,
+        )
+    ).eval()
+    model.refinement_sampler = "consistency"
+    model.consistency_sigma_data = 0.7
+    recorded_timesteps: list[int] = []
+    orig_forward = model.forward
+
+    def _recording_forward(*args, **kwargs):
+        recorded_timesteps.append(int(kwargs["timestep"][0].item()))
+        return orig_forward(*args, **kwargs)
+
+    model.forward = _recording_forward  # type: ignore[method-assign]
+
+    real_api = refinement_module._load_refinement_api()
+    calls: list[dict[str, object]] = []
+    fake_vae = _FakeVAE()
+
+    def spy_refine(model_, context, action, hole_mask, **kwargs):
+        calls.append(kwargs)
+        return real_api["refine_latents"](model_, context, action, hole_mask, **kwargs)
+
+    monkeypatch.setattr(
+        refinement_module,
+        "_load_refinement_api",
+        lambda: {
+            "torch": torch,
+            "load_checkpoint": lambda path, *, device="cpu": (
+                model,
+                {"sampler": "consistency"},
+            ),
+            "decode_refined_frame": real_api["decode_refined_frame"],
+            "refine_latents": spy_refine,
+            "SDVAE": lambda *, device="cpu": fake_vae,
+        },
+    )
+
+    track = None
+    try:
+        track = build_scene_track(scene_id, tmp_path, ActionQueue())
+        assert track is not None
+        refiner = track._refiner
+        assert refiner.checkpoint_path == checkpoint
+        assert refiner.num_inference_steps == 4
+        assert refiner.history_noise_std == 0.0
+        assert refiner.sampler == "auto"
+
+        frame = _frame_with_right_hole()
+        result = refiner.refine(frame, "TURN_LEFT")
+    finally:
+        if track is not None:
+            track.stop()
+        get_settings.cache_clear()
+
+    assert calls[0]["num_inference_steps"] == 4
+    assert calls[0]["history_noise_std"] == 0.0
+    assert calls[0]["sampler"] is None
+    assert recorded_timesteps == torch.linspace(
+        DEFAULT_NUM_TIMESTEPS - 1, 0, steps=4, dtype=torch.int64
+    ).tolist()
+    assert result.metadata["num_inference_steps"] == 4
+    assert result.metadata["sampler"] == "consistency"
+    generated = result.metadata["generated"]
+    assert generated["filled"] is True
+    assert generated["label"] == GENERATED_REGION_LABEL
+    holes = result.pixel_hole_mask
+    assert np.array_equal(result.frame[~holes], frame[~holes])
+    assert not np.array_equal(result.frame[holes], frame[holes])
 
 
 def test_latent_mask_matches_pavan_refinement_contract():
