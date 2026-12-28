@@ -551,20 +551,26 @@ describe('Photo upload form', () => {
   })
 
   it.each([
-    { name: 'telemetry is absent', telemetry: {} },
+    { name: 'telemetry is absent', telemetry: {}, expectedDetail: null },
     {
       name: 'valid telemetry is present',
       telemetry: { num_inference_steps: 4, refine_ms: 123.5 },
+      expectedDetail: '4 steps · 123.5 ms',
     },
     {
       name: 'refine_ms is null',
       telemetry: { num_inference_steps: 4, refine_ms: null },
+      expectedDetail: '4 steps',
     },
     {
       name: 'optional telemetry is malformed',
       telemetry: { num_inference_steps: -2, refine_ms: 'slow' },
+      expectedDetail: null,
     },
-  ])('preserves the live generated label and controls when $name', ({ telemetry }) => {
+  ])('preserves the live generated label and controls when $name', ({
+    telemetry,
+    expectedDetail,
+  }) => {
     render(<App />)
 
     act(() => {
@@ -595,8 +601,11 @@ describe('Photo upload form', () => {
     expect(label).toHaveAttribute('data-state', 'generated')
     expect(label).toHaveTextContent('Generated region · 25% of view')
     expect(label).toHaveTextContent('synthesized, not ground truth')
-    expect(label).not.toHaveTextContent('123.5')
-    expect(label).not.toHaveTextContent('4 inference steps')
+    expect(label.querySelector('.generated-label-detail')?.textContent).toBe(
+      expectedDetail
+        ? `generated (DiT hole refinement; unobserved regions synthesized, not ground truth) · ${expectedDetail}`
+        : 'generated (DiT hole refinement; unobserved regions synthesized, not ground truth)',
+    )
     expect(screen.getByText('NONE')).toBeInTheDocument()
     expect(screen.getByText('Sequence')).toBeInTheDocument()
     expect(screen.getByText('Stream')).toBeInTheDocument()
