@@ -3,6 +3,9 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import VideoStage from './VideoStage'
 
+const generatedNoticeText =
+  'Generated region \u00b7 25% of viewgenerated (DiT hole refinement; unobserved regions synthesized, not ground truth)'
+
 vi.mock('./SceneViewer', () => ({
   default: ({ sceneId }: { sceneId: string }) => (
     <div data-testid="mock-scene-viewer">
@@ -220,8 +223,7 @@ describe('VideoStage', () => {
     expect(label).toHaveAttribute('data-state', 'generated')
     expect(label).toHaveTextContent('Generated region · 25% of view')
     expect(label).toHaveTextContent('synthesized, not ground truth')
-    expect(label).not.toHaveTextContent('123.5')
-    expect(label).not.toHaveTextContent('4')
+    expect(label.textContent).toBe(generatedNoticeText)
     expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
     expect(screen.getByLabelText('Performance statistics')).toBeInTheDocument()
@@ -262,8 +264,7 @@ describe('VideoStage', () => {
     expect(label).toHaveAttribute('data-state', 'generated')
     expect(label).toHaveTextContent('Generated region \u00b7 25% of view')
     expect(label).toHaveTextContent('synthesized, not ground truth')
-    expect(label).not.toHaveTextContent('123.5')
-    expect(label).not.toHaveTextContent('4')
+    expect(label.textContent).toBe(generatedNoticeText)
     const startButton = screen.getByRole('button', { name: 'Start' })
     expect(startButton).toBeEnabled()
     fireEvent.click(startButton)

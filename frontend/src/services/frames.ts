@@ -13,12 +13,18 @@ export interface FrameMetadata {
   generated: GeneratedRegionMetadata
   num_inference_steps?: number
   refine_ms?: number | null
+  sampler?: 'ddim' | 'consistency'
 }
 
 export interface GeneratedRegionNotice {
   state: 'pending' | 'generated' | 'unfilled'
   title: string
   detail: string
+}
+
+interface RefinementMetadataValues {
+  num_inference_steps?: unknown
+  refine_ms?: unknown
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -73,8 +79,9 @@ export function parseFrameMetadata(data: unknown): FrameMetadata | null {
     },
   }
 
-  // Refinement telemetry is best-effort: malformed optional values are omitted
-  // individually so older or partial frame messages remain valid.
+  // Refinement telemetry and sampler are best-effort: malformed optional
+  // values are omitted individually so older or partial frame messages remain
+  // valid.
   const numInferenceSteps = message.num_inference_steps
   if (
     typeof numInferenceSteps === 'number' &&
@@ -96,7 +103,41 @@ export function parseFrameMetadata(data: unknown): FrameMetadata | null {
     parsed.refine_ms = refineMs
   }
 
+  const sampler = message.sampler
+  if (sampler === 'ddim' || sampler === 'consistency') {
+    parsed.sampler = sampler
+  }
+
   return parsed
+}
+
+export function formatRefinementMetadata(
+  metadata: RefinementMetadataValues | null | undefined,
+): string | null {
+  if (!metadata) return null
+
+  const details: string[] = []
+  const numInferenceSteps = metadata.num_inference_steps
+
+  if (
+    typeof numInferenceSteps === 'number' &&
+    Number.isFinite(numInferenceSteps) &&
+    Number.isInteger(numInferenceSteps) &&
+    numInferenceSteps > 0
+  ) {
+    details.push(`${numInferenceSteps} ${numInferenceSteps === 1 ? 'step' : 'steps'}`)
+  }
+
+  const refineMs = metadata.refine_ms
+  if (
+    typeof refineMs === 'number' &&
+    Number.isFinite(refineMs) &&
+    refineMs >= 0
+  ) {
+    details.push(`${refineMs} ms`)
+  }
+
+  return details.length > 0 ? details.join(' · ') : null
 }
 
 export function describeGeneratedRegion(
