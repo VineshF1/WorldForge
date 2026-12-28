@@ -1,6 +1,7 @@
 import logging
 from io import BytesIO
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -75,6 +76,28 @@ def test_upload_stores_photo_and_returns_metadata(client, uploads_dir):
             "using ~65\u00b0 horizontal field of view."
         )
     ]
+
+
+@pytest.mark.parametrize("size", [(966, 1288), (1456, 1932)])
+def test_portrait_upload_keeps_frozen_response_and_depth_outputs(
+    client, uploads_dir, fake_depth_model, size
+):
+    payload = _image_bytes("PNG", size)
+
+    response = client.post(
+        "/api/scenes", files={"photo": ("portrait.png", payload, "image/png")}
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"scene_id", "width", "height", "warnings"}
+    assert (body["width"], body["height"]) == size
+    scene_dir = uploads_dir / body["scene_id"]
+    for name in ("depth.npy", "depth.png", "normals.png"):
+        assert (scene_dir / name).is_file()
+    saved = np.load(scene_dir / "depth.npy")
+    assert saved.shape == (size[1], size[0])
+    assert fake_depth_model.calls == [size]
 
 
 def test_jpeg_with_only_a_focal_length_warns_that_fov_is_assumed(client):
@@ -323,4 +346,52 @@ def test_da3_cuda_load_failure_returns_503_without_silent_fallback(
             {"target_long_side": 1280},
         )
     ]
+    assert not uploads_dir.exists() or not any(uploads_dir.iterdir())
+
+
+def test_da3_inference_failure_returns_503_without_fallback(
+    client, uploads_dir, monkeypatch
+):
+    monkeypatch.setenv(
+        "WORLDFORGE_DEPTH_MODEL_ID", "depth-anything/DA3METRIC-LARGE"
+    )
+    monkeypatch.setenv("WORLDFORGE_DEPTH_DEVICE", "cuda")
+    get_settings.cache_clear()
+    from reconstruction import depth as depth_module
+
+    load_calls: list[tuple[object, ...]] = []
+
+    def fake_load_model(model_id, device="cpu", **kwargs):
+        load_calls.append((model_id, device, kwargs))
+        return object()
+
+    def failing_run(scene_dir, **kwargs):
+        raise RuntimeError("DA3 CUDA inference failed")
+
+    monkeypatch.setattr(depth_module, "load_model", fake_load_model)
+    monkeypatch.setattr(depth_module, "run", failing_run)
+    monkeypatch.setattr(scenes_module, "_load_depth_model", _REAL_LOAD_DEPTH_MODEL)
+    monkeypatch.setattr(scenes_module, "_DEPTH_MODEL", None)
+
+    try:
+        response = client.post(
+            "/api/scenes",
+            files={"photo": ("room.png", _image_bytes("PNG"), "image/png")},
+        )
+    finally:
+        get_settings.cache_clear()
+
+    assert response.status_code == 503
+    assert (
+        response.json()["detail"]
+        == "Scene could not be prepared from this photo; try again."
+    )
+    assert load_calls == [
+        (
+            "depth-anything/DA3METRIC-LARGE",
+            "cuda",
+            {"target_long_side": 1280},
+        )
+    ]
+    assert get_active_scene_id() is None
     assert not uploads_dir.exists() or not any(uploads_dir.iterdir())

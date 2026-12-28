@@ -5,7 +5,11 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.config import get_settings
-from backend.app.refinement import HoleRefiner, ModelUnavailableError
+from backend.app.refinement import (
+    HoleRefiner,
+    ModelUnavailableError,
+    RefinementPairingError,
+)
 from backend.app.scenes import router as scenes_router
 from backend.app.signaling import (
     OfferRequest,
@@ -26,8 +30,13 @@ async def lifespan(app: FastAPI):
                 sampler=settings.refinement_sampler,
             )
             await asyncio.to_thread(refiner.preload)
-        except (ModelUnavailableError, ValueError):
+        except ModelUnavailableError:
             # Keep the observed-scene fallback available when the model cannot load.
+            pass
+        except RefinementPairingError:
+            # Mis-paired sampler/steps is a configuration error, not a fallback.
+            raise
+        except ValueError:
             pass
     yield
     await close_all_peer_connections()
