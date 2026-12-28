@@ -755,9 +755,9 @@ Team-facing depth write-up is kept outside the tracked repo; scratch outputs are
   - default target `1280`: HTTP `200`, `scene_ready=true`, `depth_shape=966x1288`, `depth_process_res=1288`, finite `0..1`, normals decoded length `1.000015..1.001859`, forward `1.813 s`, request total `24.487 s` (`retest/prod_upload_merged_720.json`).
   - target `1920`: HTTP `200`, `scene_ready=true`, `depth_shape=1456x1932`, `depth_process_res=1932`, finite `0..1`, normals decoded length `0.997367..1.002227`, forward `3.594 s`, request total `28.432 s` (`retest/prod_upload_merged_1080.json`).
 - Post-merge V2 production check (`retest/verify_merged_v2.py`, `depth.run()` on HM3D `ep_1001/000000`, `device="cuda"`): saved `depth.npy` shape `128x128`, rho vs GT **`+0.871402`**, fitted slope **`+0.332967`**, near-quartile saved mean **`0.223265`** < far-quartile **`0.875746`** (`retest/merged_v2_check.json`). V2 sign bug is fixed on `main`.
-- Blocker at Day 17 follow-up (resolved by PR #64, open against `main` and not yet merged): consistency distillation was still absent on `main` (no distillation code or `dit_hm3d_cd.pt` checkpoint); Pavan's merged PR #61 is history-noise stabilization, not distillation, and `models/dit/refine.py` callable default `num_inference_steps` was still `10` while its CLI and eval/backend defaults were `8`. PR #64 adds `models/dit/train_consistency.py`, the checkpoint sampler schema, and sets the `refine_latents` default to `8` (while the paired student config uses `steps=4` + `sampler=auto`).
+- Blocker at Day 17 follow-up (resolved by PR #64, merged into `main` as `3688ff8`): consistency distillation was still absent on `main` (no distillation code or `dit_hm3d_cd.pt` checkpoint); Pavan's merged PR #61 is history-noise stabilization, not distillation, and `models/dit/refine.py` callable default `num_inference_steps` was still `10` while its CLI and eval/backend defaults were `8`. PR #64 adds `models/dit/train_consistency.py`, the checkpoint sampler schema, and sets the `refine_latents` default to `8` (while the paired student config uses `steps=4` + `sampler=auto`).
 
-## Day 18 - 2026-12-26 - Consistency distillation productionization and acceptance (review fixes applied)
+## Day 18 - 2026-12-27 - Consistency distillation productionization and acceptance (review fixes applied)
 
 ### Selection and configuration pairing
 
@@ -1182,13 +1182,15 @@ Screenshots captured in that run:
 streaming canvas) and `backend/uploads/distill_test/browser_acceptance_turn_left.png`
 (after `TURN_LEFT` with generated-region label). The Vite dev server used
 `VITE_SIGNALING_URL` pointing at the WSL backend; both servers were stopped
-after the capture. The capture had no page or console errors.
+after the capture. The capture had no page or console errors. Browser
+acceptance is automated-only (headless Chrome 159); no manual visual QC was
+performed and the viewport was not recorded in that capture.
 
 ### Review fixes applied for PR #64
 
 1. **Stale/false doc claims:** Day 17 selection is marked superseded by Day 18;
    the stale Day 17 `32 passed` pytest line is replaced with the current
-   re-run; the external `team/week3/depth-quality-test.md` link is removed; the
+   re-run; the external depth-quality link is removed; the
    Day 17 follow-up "consistency distillation still absent / refine_latents
    defaults to 10" blocker is marked resolved by PR #64; and this section no
    longer says "uncommitted / no push/PR update".
@@ -1237,10 +1239,9 @@ production-style quality JSON, wired latency JSON, live WebRTC JSON/frame,
 browser JSON/screenshots, and the aligned-grid training log. The checkpoint
 remains local/gitignored and is not committed; checkpoint
 distribution/handoff is still an open team item. The Day 18 productionization
-commit `2f5d930` is on `Bhargav`; PR #64 is open against `main` (not merged).
-Review fixes (schedule convention/test, aligned-grid official checkpoint and
-re-measured evidence, 3-step demotion, stale-doc corrections) are follow-up
-commits on the same `Bhargav` branch / PR #64.
+commit `2f5d930` and its review fixes in `6150302` were merged into `main` via
+PR #64 (`3688ff8`); PR #66 (observed context anchor) merged later as
+`e1eec05`. The merged-tree rerun is recorded under Day 19 below.
 
 ### Not measured
 
@@ -1262,3 +1263,140 @@ commits on the same `Bhargav` branch / PR #64.
   visual QC.
 - Steady-state live end-to-end action RTT in the browser: not measured; the
   production-wired `HoleRefiner` benchmark is the latency evidence.
+
+## Day 19 - 2026-12-28 - Merged-tree consistency turn probe
+
+### Merged tree and checkpoint identity
+
+`Bhargav` was synced from `6150302` to merged `main` `e1eec05` with
+`git fetch origin && git merge origin/main` (fast-forward; includes PR #64
+merge `3688ff8` and PR #66). The official student checkpoint was re-verified
+from the merged tree on the RTX 4060 (WSL2 Ubuntu 22.04, `worldforge311`,
+Python `3.11.18`, `torch 2.4.1+cu121`, CUDA available, NVIDIA GeForce RTX 4060
+Laptop GPU):
+
+```text
+checkpoint: models/checkpoints/dit_hm3d_cd.pt
+bytes: 59237952
+sha256: bd32c7d6050ab25ebcf7afe3c8b5d07442633eff3340aae17a5c2883522e053c
+payload_step: 2000
+payload_seed: 42
+sampler: consistency
+sigma_data: 0.7
+n_timesteps: 3
+schedule: [999, 666, 333, 0]
+teacher_checkpoint: models/checkpoints/dit_hm3d.pt
+teacher_step: 5000
+final_loss: 0.363046795129776
+train_s: 440.196080742
+episodes_count: 21
+model_refinement_sampler: consistency
+model_consistency_sigma_data: 0.7
+reload_report: reload_exact_match=True, eval_mean=-0.014897901564836502,
+  action_a=3, action_b=4, max_abs_diff=0.15621840953826904,
+  mean_abs_diff=0.03856140375137329, outputs_differ=True
+```
+
+### Merged-tree live WebRTC turn probe
+
+Re-ran the live turn probe (`backend/uploads/distill_test/live_webrtc_acceptance.py`,
+gitignored) against the merged tree with the paired env config
+`WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_cd.pt`,
+`WORLDFORGE_NUM_INFERENCE_STEPS=4`, `WORLDFORGE_HISTORY_NOISE_STD=0.0`,
+`WORLDFORGE_REFINEMENT_SAMPLER=auto`. Key output from
+`backend/uploads/distill_test/live_webrtc_acceptance_merged.json`:
+
+```json
+{
+  "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "settings": {
+    "checkpoint": "models/checkpoints/dit_hm3d_cd.pt",
+    "num_inference_steps": 4,
+    "history_noise_std": 0.0,
+    "refinement_sampler": "auto"
+  },
+  "probe": {
+    "health": {"status": "ok", "service": "worldforge-backend", "version": "0.1.0"},
+    "active_scene_http_status": 200,
+    "scene_ready": true,
+    "frames_received": 40,
+    "ack_accepted": true,
+    "initial_pending_seen": true,
+    "frame_messages_count": 40,
+    "last_frame_metadata": {
+      "frame_index": 37,
+      "action": "TURN_LEFT",
+      "pixel_shape": [512, 512],
+      "generated": {
+        "label": "generated (DiT hole refinement; unobserved regions synthesized, not ground truth)",
+        "filled": true,
+        "reason": "refined",
+        "pixel_fraction": 0.4766082763671875,
+        "latent_fraction": 0.546875,
+        "bbox": [0, 0, 389, 512]
+      },
+      "elapsed_ms": 3432.005,
+      "refine_ms": 1133.168,
+      "num_inference_steps": 4,
+      "sampler": "consistency",
+      "seed": 42
+    },
+    "refined_metadata_contract_ok": true,
+    "frame_shape": [512, 512, 3],
+    "render_shape": [512, 512, 3],
+    "hole_fraction": 0.4766082763671875,
+    "observed_mean_abs_diff_vs_render": 3.4699401377996755,
+    "geometry_observed_region_sanity_ok": true,
+    "json_serializable": true
+  },
+  "ok": true
+}
+```
+
+The metadata contract is unchanged from Day 18 (`num_inference_steps=4`,
+`sampler=consistency`, `filled=true`, `reason=refined`,
+`pixel_fraction=0.4766`, same generated-region label, `seed=42`,
+`geometry_observed_region_sanity_ok=true`). Timing and lossy VP8 frame counts
+differ from the Day 18 run (`frames_received` `40` vs `30`, `refine_ms`
+`1133.168` vs `881.794`, `elapsed_ms` `3432.005` vs `2502.812`,
+`observed_mean_abs_diff_vs_render` `3.46994` vs `1.83862`); this remains the
+first refined turn after activation, not steady-state latency, so use the warm
+production-wired benchmark for latency.
+
+The paired action-stream probe on the same merged tree:
+
+```text
+$ python scripts/check_actions.py --video
+PASS: acks=100 accepted=100 p50=1.67ms p95=2.25ms max=2.94ms
+SCENE: frames=23 resolution=512x512 fps=10.2 action_to_frame_ms(count=3,p50=102.2,p95=115.0,max=115.0) probe_ack_max=6.52ms labels=["no generated region (mask empty; observed geometry preserved)", "unobserved renderer region (refinement pending; observed geometry shown)"]
+```
+
+`check_actions.py --video` stops at the first matching frame per probe, so its
+labels can be the pending/empty-mask states; refined metadata and the generated
+label are verified by the live turn probe above.
+
+### Merged-tree verification and artifact checks
+
+```text
+$ python -m pytest backend/tests models/dit/tests -q
+236 passed, 1 warning in 44.08s
+
+$ ruff check models backend/app backend/tests
+All checks passed!
+
+$ git status --short
+(empty)
+
+$ git ls-files models/checkpoints dataset/processed/latents backend/uploads
+(empty)
+
+$ git check-ignore -v models/checkpoints/dit_hm3d_cd.pt backend/uploads/distill_test/merged_tree_check_actions.log
+.gitignore:26:models/checkpoints/	models/checkpoints/dit_hm3d_cd.pt
+.gitignore:31:backend/uploads/	backend/uploads/distill_test/merged_tree_check_actions.log
+```
+
+Checkpoint handoff remains open: the official checkpoint stays local and
+gitignored and is not committed; scratch probe outputs remain under gitignored
+`backend/uploads/distill_test/`. Browser acceptance remains automated-only
+(headless Chrome), no manual visual QC; a live selected-path viewport capture is
+still owned by the frontend run.
