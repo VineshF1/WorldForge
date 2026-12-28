@@ -3,7 +3,10 @@ import { lazy, Suspense, useEffect, useRef } from 'react'
 import { useCanvasRenderer } from '../hooks/useCanvasRenderer'
 import { useVideoFps } from '../hooks/useVideoFps'
 import type { ConnectionStatus } from '../hooks/useWebRTC'
-import { describeGeneratedRegion } from '../services/frames'
+import {
+  describeGeneratedRegion,
+  formatRefinementMetadata,
+} from '../services/frames'
 import type { FrameMetadata } from '../services/frames'
 import StatsOverlay from './StatsOverlay'
 
@@ -76,6 +79,17 @@ function VideoStage({
 
   const waiting = connectionStatus !== 'connected' || !stream
   const generatedNotice = describeGeneratedRegion(frameMetadata)
+  const refinementDetail =
+    generatedNotice?.state === 'generated'
+      ? formatRefinementMetadata({
+          num_inference_steps: frameMetadata?.num_inference_steps,
+          refine_ms: frameMetadata?.refine_ms,
+        })
+      : null
+  const generatedNoticeDetail =
+    generatedNotice && refinementDetail
+      ? `${generatedNotice.detail} · ${refinementDetail}`
+      : generatedNotice?.detail
 
   return (
     <section className="stage" aria-label="World simulation canvas">
@@ -145,7 +159,7 @@ function VideoStage({
               {generatedNotice.title}
             </span>
             <span className="generated-label-detail">
-              {generatedNotice.detail}
+              {generatedNoticeDetail}
             </span>
           </div>
         )}

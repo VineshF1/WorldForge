@@ -1,6 +1,8 @@
 
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
+import { useFrameMetadata } from '../hooks/useFrameMetadata'
+import type { FrameMetadata } from '../services/frames'
 import VideoStage from './VideoStage'
 
 const generatedNoticeText =
@@ -233,12 +235,75 @@ describe('VideoStage', () => {
     {
       name: 'valid telemetry',
       telemetry: { num_inference_steps: 4, refine_ms: 123.5 },
+      expectedDetail: '4 steps · 123.5 ms',
     },
     {
       name: 'a null refinement duration',
       telemetry: { num_inference_steps: 4, refine_ms: null },
+      expectedDetail: '4 steps',
     },
-  ])('keeps the existing notice and controls with $name', ({ telemetry }) => {
+  ])(
+    'shows the valid optional detail in the existing notice with $name',
+    ({ telemetry, expectedDetail }) => {
+      render(
+        <VideoStage
+          {...defaultProps}
+          frameMetadata={{
+            frame_index: 3,
+            action: 'TURN_RIGHT',
+            generated: {
+              label:
+                'generated (DiT hole refinement; unobserved regions synthesized, not ground truth)',
+              filled: true,
+              reason: 'refined',
+              pixel_fraction: 0.25,
+              latent_fraction: 0.3,
+              detail: null,
+            },
+            ...telemetry,
+          }}
+        />,
+      )
+
+      const label = screen.getByTestId('generated-label')
+
+      expect(label).toHaveAttribute('data-state', 'generated')
+      expect(label).toHaveTextContent('Generated region \u00b7 25% of view')
+      expect(label).toHaveTextContent('synthesized, not ground truth')
+      expect(label.textContent).toBe(
+        `${generatedNoticeText} · ${expectedDetail}`,
+      )
+      const startButton = screen.getByRole('button', { name: 'Start' })
+      expect(startButton).toBeEnabled()
+      fireEvent.click(startButton)
+      expect(defaultProps.connect).toHaveBeenCalledOnce()
+      expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+      expect(screen.getByLabelText('Performance statistics')).toBeInTheDocument()
+    },
+  )
+
+  it.each([
+    {
+      name: 'steps without a duration',
+      telemetry: { num_inference_steps: 3 },
+      expectedDetail: '3 steps',
+    },
+    {
+      name: 'duration without a step count',
+      telemetry: { refine_ms: 0 },
+      expectedDetail: '0 ms',
+    },
+    {
+      name: 'absent telemetry',
+      telemetry: {},
+      expectedDetail: null,
+    },
+    {
+      name: 'malformed telemetry',
+      telemetry: { num_inference_steps: -1, refine_ms: 'unknown' },
+      expectedDetail: null,
+    },
+  ])('renders $name without placeholders', ({ telemetry, expectedDetail }) => {
     render(
       <VideoStage
         {...defaultProps}
@@ -255,22 +320,98 @@ describe('VideoStage', () => {
             detail: null,
           },
           ...telemetry,
-        }}
+        } as unknown as FrameMetadata}
+      />,
+    )
+
+    const label = screen.getByTestId('generated-label')
+    const expectedText = expectedDetail
+      ? `${generatedNoticeText} · ${expectedDetail}`
+      : generatedNoticeText
+
+    expect(label.textContent).toBe(expectedText)
+    expect(label.textContent).not.toMatch(/(?:undefined|null|unknown|NaN)/i)
+  })
+
+  it.each([
+    { name: 'ddim sampler', sampler: 'ddim' },
+    { name: 'consistency sampler', sampler: 'consistency' },
+    { name: 'missing sampler', sampler: undefined },
+    { name: 'non-string sampler', sampler: 7 },
+    { name: 'unknown sampler', sampler: 'euler' },
+    { name: 'malformed sampler', sampler: { name: 'ddim' } },
+  ])('never displays the $name', ({ sampler }) => {
+    render(
+      <VideoStage
+        {...defaultProps}
+        frameMetadata={{
+          frame_index: 3,
+          action: 'TURN_RIGHT',
+          generated: {
+            label:
+              'generated (DiT hole refinement; unobserved regions synthesized, not ground truth)',
+            filled: true,
+            reason: 'refined',
+            pixel_fraction: 0.25,
+            latent_fraction: 0.3,
+            detail: null,
+          },
+          num_inference_steps: 4,
+          refine_ms: 123.5,
+          sampler,
+        } as unknown as FrameMetadata}
       />,
     )
 
     const label = screen.getByTestId('generated-label')
 
-    expect(label).toHaveAttribute('data-state', 'generated')
-    expect(label).toHaveTextContent('Generated region \u00b7 25% of view')
-    expect(label).toHaveTextContent('synthesized, not ground truth')
-    expect(label.textContent).toBe(generatedNoticeText)
-    const startButton = screen.getByRole('button', { name: 'Start' })
-    expect(startButton).toBeEnabled()
-    fireEvent.click(startButton)
-    expect(defaultProps.connect).toHaveBeenCalledOnce()
-    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
-    expect(screen.getByLabelText('Performance statistics')).toBeInTheDocument()
+    expect(label.textContent).toBe(
+      `${generatedNoticeText} · 4 steps · 123.5 ms`,
+    )
+    expect(label.textContent).not.toMatch(/\b(?:ddim|consistency)\b/i)
+  })
+
+  it('renders parsed channel metadata through the hook without exposing sampler', () => {
+    const channel = new EventTarget()
+    const ChannelVideoStage = () => (
+      <VideoStage
+        {...defaultProps}
+        frameMetadata={useFrameMetadata(channel as RTCDataChannel)}
+      />
+    )
+
+    render(<ChannelVideoStage />)
+
+    act(() => {
+      channel.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'frame',
+            frame_index: 12,
+            action: 'TURN_LEFT',
+            generated: {
+              label:
+                'generated (DiT hole refinement; unobserved regions synthesized, not ground truth)',
+              filled: true,
+              reason: 'refined',
+              pixel_fraction: 0.25,
+              latent_fraction: 0.3,
+              detail: null,
+            },
+            num_inference_steps: 4,
+            refine_ms: 123.5,
+            sampler: 'consistency',
+          }),
+        }),
+      )
+    })
+
+    const label = screen.getByTestId('generated-label')
+
+    expect(label.textContent).toBe(
+      `${generatedNoticeText} · 4 steps · 123.5 ms`,
+    )
+    expect(label.textContent).not.toContain('consistency')
   })
 
   it('shows a refinement indicator while holes are pending', () => {
@@ -289,6 +430,8 @@ describe('VideoStage', () => {
             latent_fraction: 0.2,
             detail: null,
           },
+          num_inference_steps: 4,
+          refine_ms: 123.5,
         }}
       />,
     )
@@ -297,6 +440,8 @@ describe('VideoStage', () => {
 
     expect(label).toHaveAttribute('data-state', 'pending')
     expect(label).toHaveTextContent('Refining unobserved region · 19% of view')
+    expect(label.textContent).not.toContain('4 steps')
+    expect(label.textContent).not.toContain('123.5 ms')
   })
 
   it('labels unfilled holes honestly when refinement fails', () => {
@@ -314,6 +459,8 @@ describe('VideoStage', () => {
             latent_fraction: 0.34,
             detail: 'refinement failed: boom',
           },
+          num_inference_steps: 4,
+          refine_ms: 123.5,
         }}
       />,
     )
@@ -323,6 +470,8 @@ describe('VideoStage', () => {
     expect(label).toHaveAttribute('data-state', 'unfilled')
     expect(label).toHaveTextContent('Unobserved region not filled · 30% of view')
     expect(label).toHaveTextContent('refinement failed; not filled')
+    expect(label.textContent).not.toContain('4 steps')
+    expect(label.textContent).not.toContain('123.5 ms')
   })
 
   it('hides the generated label for a photographed-only view', () => {
