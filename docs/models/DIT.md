@@ -98,7 +98,7 @@ Hardware: WSL2 Ubuntu 22.04, conda `worldforge311`, Python `3.11.18`, NVIDIA GeF
 | **Consistency student `dit_hm3d_cd.pt`** | **4** | **0.0** | `auto` (-> `consistency`) | **Selected** |
 | Consistency student `dit_hm3d_cd.pt` at `steps=3` | 3 | 0.0 | `auto` (-> `consistency`) | Not selected (lower held-out quality, worse production-style SSIM than teacher, small/inconsistent latency gain) |
 
-Backend `HoleRefiner` now enforces pairing via `RefinementPairingError` (PR #68): `dit_hm3d_cd.pt` (`consistency`) rejects `steps=8` (requires `4`) and `dit_hm3d.pt` (`ddim`) rejects `steps=4` (requires `8`); mis-paired settings are not quality/latency-measured. Direct calls to `models.dit.refine.refine_latents` retain default `num_inference_steps=8` for legacy fallback/eval.
+Backend `HoleRefiner` now enforces pairing via `RefinementPairingError` (PR #68): `dit_hm3d_cd.pt` (`consistency`) requires `steps=4` (other step counts rejected) and `dit_hm3d.pt` (`ddim`) rejects `steps=4` (fails the quality gate; use `8`); mis-paired settings are not quality/latency-measured. Direct calls to `models.dit.refine.refine_latents` retain default `num_inference_steps=8` for legacy fallback/eval.
 
 ### Held-out HM3D evaluation (`models.dit.eval_hm3d`)
 
@@ -249,11 +249,11 @@ guaranteed 100 ms / 10 FPS action loop; the browser stream itself runs at 10 FPS
 
 - **Official HM3D `val` split**: not downloaded; held-out evidence uses the recorded minival subset (`ep_1022`-`ep_1030`).
 - **Converged training quality**: 5,000-step teacher and 2,000-step consistency student are finite-budget runs, not full convergence.
-- **Real rendered-hole ground truth**: not measured; production-style ~50% hole evaluation has negative hole SSIM for all paths (`-0.058434` student 4-step vs `-0.079321` teacher 8-step).
+- **Real rendered-hole ground truth**: not measured; production-style ~50% hole evaluation has negative hole SSIM for all paths (`-0.058434` student 4-step vs `-0.079321` teacher 8-step). Live/browser acceptance verifies labels, metadata, observed-region preservation, and harness behavior, not perceptual quality of generated holes.
 - **Mis-paired steps / rejected configs**: `RefinementPairingError` rejects mis-paired configs; student at `steps=8` is unmeasured; 3-step student was evaluated and **not selected** (rollout unmeasured); 1–2-step consistency and 4/3/2-step DDIM failed the quality gate.
 - **Object permanence / ground-truth rollout beyond 60 frames**: recorded episodes have 60 frames (`56` grounded steps); `H=100` uses 44 unsupervised `repeat_last` steps; rollouts beyond `H=100` and per-episode breakdowns are not printed/measured.
 - **3D causal VAE / video input**: not started for Week 3 DiT (`CogVideoVAE` remained an isolated Week 1 experiment; DiT still uses 2D framewise SD VAE `latent_scale=0.18215`, `temporal factor = 1`).
-- **Depth model scope**: production uses Apache-2.0 `depth-anything/DA3METRIC-LARGE` on RTX 4060 (`Depth-Anything-V2-Small-hf` fallback); any non-Apache candidate comparison was offline evaluation only, not shipped.
+- **Depth model scope**: production uses the cleared Apache-2.0 `depth-anything/DA3METRIC-LARGE` on RTX 4060 (`Depth-Anything-V2-Small-hf` fallback).
 - **CPU fallback gate**: out of scope (production/testing is RTX 4060 only); repo tests run on tiny CPU synthetic models.
 - **Manual visual QC & steady-state RTT**: manual visual QC covers only the 3 PR #69 captures (not a manual human interactive browser session, non-Chromium/mobile browsers, or the Day 20 15-run matrix); steady-state browser RTT uses the wired `HoleRefiner` benchmark rather than the live probe's cold first turn.
 - **Checkpoint handoff**: `dit_hm3d.pt` and `dit_hm3d_cd.pt` stay local/gitignored under `models/checkpoints/` and are not committed; distribution remains an open lead decision (`models/dit/train_consistency.py` + metadata is the reproduce path).
