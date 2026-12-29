@@ -1284,10 +1284,11 @@ PR #64 (`3688ff8`); PR #66 (observed context anchor) merged later as
 - Rollouts beyond `H=100` and per-episode rollout breakdown: not measured/printed.
 - CPU fallback gate: out of scope (production/testing is RTX 4060 only); repo
   tests still use tiny CPU synthetic models.
-- Manual human browser session, non-Chromium browsers, mobile/touch, and
-  perceptual quality of generated holes in the browser: not measured. Browser
-  acceptance is automation-verified label/metadata/stream behavior, not human
-  visual QC.
+- A live headed (manual interactive) browser session, non-Chromium browsers,
+  mobile/touch, and perceptual quality of generated holes in the browser: not
+  measured. Browser acceptance is automation-verified label/metadata/stream
+  behavior plus manual visual QC of the three headless captures in PR #69
+  (merged `4855892`).
 - Steady-state live end-to-end action RTT in the browser: not measured; the
   production-wired `HoleRefiner` benchmark is the latency evidence.
 
@@ -1424,9 +1425,57 @@ $ git check-ignore -v models/checkpoints/dit_hm3d_cd.pt backend/uploads/distill_
 
 Checkpoint handoff remains open: the official checkpoint stays local and
 gitignored and is not committed; scratch probe outputs remain under gitignored
-`backend/uploads/distill_test/`. Browser acceptance remains automated-only
-(headless Chrome), no manual visual QC; a live selected-path viewport capture is
-still owned by the frontend run.
+`backend/uploads/distill_test/`. Browser acceptance for the Day 18/19 probe
+was automated-only (headless Chrome 159) and did not record a viewport; the
+selected-path viewport capture and manual visual QC were completed in the Day 19
+frontend acceptance (PR #69, merged `4855892`; explicit 1280×720, 1280×900 and
+1280×1080 viewports, paired student config, 0 console/page/network errors,
+0.0 px layout shift, shown `4 steps · <ms> ms` detail matching frame metadata,
+manual visual QC of the three captures).
+
+### Post-merge PR #68 re-verification (RTX 4060, `e549b33`)
+
+Bhargav re-ran the Day 19 checks on the RTX 4060 WSL host after fast-forwarding
+to merged `main` `e549b330810e9d4dd6e8343543b17b757dce25360e9369ada15d4fe485bd8ad0`
+(PR #68); `git status --short` stayed empty and only the gitignored team-owned
+synthetic `backend/uploads/sample/source.png` was uploaded. Host: Python
+`3.11.18`, `torch 2.4.1+cu121`, CUDA available, NVIDIA GeForce RTX 4060 Laptop
+GPU. Checkpoint identity re-confirmed: `models/checkpoints/dit_hm3d_cd.pt`
+`59,237,952` bytes,
+SHA256 `bd32c7d6050ab25ebcf7afe3c8b5d07442633eff3340aae17a5c2883522e053c`;
+legacy teacher `models/checkpoints/dit_hm3d.pt` `88,881,074` bytes present.
+
+```text
+paired config accepted {'checkpoint': 'models/checkpoints/dit_hm3d_cd.pt', 'steps': 4, 'noise': 0.0, 'configured_sampler': 'auto', 'resolved_sampler': 'consistency'}
+student + steps=8 + auto  -> RefinementPairingError: mis-paired refinement config: the consistency student requires num_inference_steps=4, got 8
+teacher + steps=4 + auto  -> RefinementPairingError: mis-paired refinement config: the legacy DDIM teacher cannot use num_inference_steps=4 (fails the quality gate); use 8 steps
+$ python -m pytest backend/tests models/dit/tests -q
+243 passed, 1 warning in 44.97s
+$ ruff check backend reconstruction
+All checks passed!
+```
+
+Default DA3 CUDA `POST /api/scenes` on the same host returned HTTP `200` with
+the frozen keys `['height', 'scene_id', 'warnings', 'width']`, scene ready
+(`triangles 37842`), and wrote `source.png` `2,127,667` B, `depth.npy`
+`4,976,960` B, `depth.png` `101,751` B, `normals.png` `172,712` B,
+`scene/scene.json` `2,479` B. `python scripts/check_actions.py --video`:
+
+```text
+PASS: acks=100 accepted=100 p50=1.74ms p95=2.80ms max=3.42ms
+SCENE: frames=22 resolution=512x512 fps=10.2 action_to_frame_ms(count=3,p50=64.4,p95=108.4,max=108.4) probe_ack_max=5.87ms labels=["no generated region (mask empty; observed geometry preserved)", "unobserved renderer region (refinement pending; observed geometry shown)"]
+```
+
+Live WebRTC probe (`TURN_LEFT` on a fresh synthetic upload) received refined
+metadata: `frame_index=11`, `action=TURN_LEFT`, `pixel_shape=[512,512]`,
+`filled=true`, `reason=refined`, `pixel_fraction=0.4766082763671875`,
+`elapsed_ms=879.856`, `refine_ms=97.623`, `num_inference_steps=4`,
+`sampler=consistency`, `seed=42`,
+`observed_mean_abs_diff_vs_render=2.1497308144563325`,
+`geometry_observed_region_sanity_ok=true`,
+`refined_metadata_contract_ok=true`. Note: `check_actions.py --video` after
+closing the last scene viewer fails by design because cleanup deletes the active
+scene upload; fresh uploads before each probe passed.
 
 ## Day 20 - 2026-12-29 - Full 4060 regression and evidence audit
 
@@ -1660,6 +1709,269 @@ convention is resolved in `6150302` by the aligned-grid retrain
 (`--n-timesteps 3`, schedule `[999, 666, 333, 0]`, official student SHA
 `bd32c7d6...053c`).
 
+### 4060 selected-path browser matrix (clean `origin/main` `4855892`)
+
+Bhargav ran the Day 20 selected-path browser verification on the RTX 4060 WSL
+host against clean `origin/main`
+`4855892d7d596479de9684461a28f72b8cb31cb364d9fd0a64dc624591eacd35`
+(detached; `git status --short` empty before and after). Host: WSL2 Ubuntu
+22.04.5 LTS, conda env `worldforge311`, Python `3.11.18`, `torch 2.4.1+cu121`,
+`torchvision 0.19.1+cu121`, `transformers 4.57.6`, CUDA available (`12.1`),
+NVIDIA GeForce RTX 4060 Laptop GPU `8188 MiB`; `nvidia-smi` with the backend
+loaded reported `560.94` driver, `8188 MiB` total, `6105 MiB` used, `0 %` GPU
+utilisation.
+
+Runner env: `WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_cd.pt`
+(`59,237,952` bytes, SHA256
+`bd32c7d6050ab25ebcf7afe3c8b5d07442633eff3340aae17a5c2883522e053c`),
+`WORLDFORGE_NUM_INFERENCE_STEPS=4`, `WORLDFORGE_REFINEMENT_SAMPLER=auto`,
+`WORLDFORGE_HISTORY_NOISE_STD=0.0`; resolved settings: steps `4`,
+sampler `consistency`, history noise `0.0`, depth model
+`depth-anything/DA3METRIC-LARGE` on `cuda`, target long side `1280` (no V2
+Small or CPU depth overrides). Services: Vite `8.4.2` on `127.0.0.1:5173`,
+uvicorn on `0.0.0.0:8000`, `GET /health` `200`
+`{"status":"ok","service":"worldforge-backend","version":"0.1.0"}`.
+Browser: Chrome `159.0.8154.113`, headless via Playwright. The five approved
+licensed demo images were extracted unchanged to gitignored
+`backend/uploads/day20_demo/`; dimensions, byte sizes and SHA256 values matched
+`IMAGES.txt`.
+
+All 15 runs (5 images x 1280x720 / 1280x900 / 1280x1080) passed: every
+`POST /api/scenes` returned `200`, every `/offer` returned `200`, every
+`TURN_LEFT` ack was `accepted=true` at `seq=1`, every run had `0` console
+errors, warnings, page errors, failed requests and HTTP errors
+(`C/W/P/F/H = 0/0/0/0/0`), and every run passed the layout checks. Every upload
+returned the same warning: `FOV assumed: no usable EXIF focal length and sensor
+width; using ~65° horizontal field of view.` Every refined frame metadata
+check passed: `num_inference_steps=4`, `sampler=consistency`, `seed=42`,
+`filled=true`, `reason=refined`. `pixel_fraction` was
+`0.4733734130859375` for `warehouse_1`, `house_5` and `house_6`,
+`0.473297119140625` for `warehouse_2`, and `0.4766082763671875` for `house_7`.
+
+| Image | Viewport | `refine_ms` | `elapsed_ms` | FPS / latency | Layout | Result |
+|---|---|---:|---:|---|---|---|
+| `warehouse_1_kin4519` | 1280x720 | 381.918 | 914.334 | 10 FPS / 10 ms | pass | PASS |
+| `warehouse_1_kin4519` | 1280x900 | 196.676 | 536.642 | 10 FPS / 14 ms | pass | PASS |
+| `warehouse_1_kin4519` | 1280x1080 | 209.359 | 577.27 | 10 FPS / 11 ms | pass | PASS |
+| `warehouse_2_wollschlager` | 1280x720 | 209.762 | 605.325 | 11 FPS / 11 ms | pass | PASS |
+| `warehouse_2_wollschlager` | 1280x900 | 211.792 | 612.772 | 11 FPS / 11 ms | pass | PASS |
+| `warehouse_2_wollschlager` | 1280x1080 | 42.268 | 135.769 | 11 FPS / 10 ms | pass | PASS |
+| `house_5_ossian_sweet` | 1280x720 | 240.813 | 659.255 | 11 FPS / 17 ms | pass | PASS |
+| `house_5_ossian_sweet` | 1280x900 | 203.212 | 593.003 | 11 FPS / 12 ms | pass | PASS |
+| `house_5_ossian_sweet` | 1280x1080 | 240.741 | 611.122 | 11 FPS / 10 ms | pass | PASS |
+| `house_6_knaut_rhuland` | 1280x720 | 223.364 | 594.471 | 11 FPS / 11 ms | pass | PASS |
+| `house_6_knaut_rhuland` | 1280x900 | 223.877 | 588.125 | 11 FPS / 18 ms | pass | PASS |
+| `house_6_knaut_rhuland` | 1280x1080 | 132.984 | 356.759 | 10 FPS / 11 ms | pass | PASS |
+| `house_7_lvg_living_room` | 1280x720 | 219.374 | 612.858 | 10 FPS / 14 ms | pass | PASS |
+| `house_7_lvg_living_room` | 1280x900 | 110.876 | 330.797 | 11 FPS / 14 ms | pass | PASS |
+| `house_7_lvg_living_room` | 1280x1080 | 125.754 | 350.761 | 11 FPS / 10 ms | pass | PASS |
+
+Every generated label title was `Generated region · 47% of view` except
+`house_7_lvg_living_room` (`Generated region · 48% of view`); every detail was
+exactly `generated (DiT hole refinement; unobserved regions synthesized, not
+ground truth) · 4 steps · <refine_ms> ms` with the run's `refine_ms` from the
+table, matching frame metadata. The pending state was captured in every run:
+`Refining unobserved region · 47%/48% of view` with detail `Observed geometry
+shown while the fill is generated.` and no steps/ms/sampler text. All 15
+layout checks found no horizontal overflow; the generated label, stats overlay
+and Reset button were inside `.stage-frame`, with no clipping or overlaps and
+a maximum layout shift of `0.0 px`. The label box was `320 x 62.84 px` with a
+one-line title and two-line detail at all viewports; every screenshot had the
+exact requested pixel dimensions.
+
+QC was **automated-only**: DOM/layout assertions, browser-event capture,
+metadata/label verification and screenshots; no manual visual inspection of
+rendered pixels was performed. Headless Chrome was used, not an interactive
+headed session.
+
+Raw metadata excerpts from the run:
+
+`warehouse_1_kin4519.jpg` at `1280x720`:
+
+```json
+{
+  "upload_response": {
+    "scene_id": "2d2434a5b0a640dfb99cdceebf3c8f95",
+    "width": 3840,
+    "height": 2571,
+    "warnings": [
+      "FOV assumed: no usable EXIF focal length and sensor width; using ~65° horizontal field of view."
+    ]
+  },
+  "refined_metadata": {
+    "type": "frame",
+    "frame_index": 32,
+    "action": "TURN_LEFT",
+    "action_index": 3,
+    "latent_grid": [16, 16],
+    "pixel_shape": [512, 512],
+    "generated": {
+      "label": "generated (DiT hole refinement; unobserved regions synthesized, not ground truth)",
+      "filled": true,
+      "reason": "refined",
+      "pixel_fraction": 0.4733734130859375,
+      "latent_fraction": 0.54296875,
+      "bbox": [0, 0, 476, 512],
+      "latent_cells": 139,
+      "detail": null
+    },
+    "elapsed_ms": 914.334,
+    "refine_ms": 381.918,
+    "num_inference_steps": 4,
+    "sampler": "consistency",
+    "seed": 42
+  },
+  "label_title": "Generated region · 47% of view",
+  "label_detail": "generated (DiT hole refinement; unobserved regions synthesized, not ground truth) · 4 steps · 381.918 ms",
+  "ack": {"type": "ack", "seq": 1, "server_t": 1798522909410, "accepted": true},
+  "stats": "FPS\n10 FPS\nLATENCY\n10 ms\nCONNECTION\nconnected\nACTION\n—\nFRAMES\n462"
+}
+```
+
+`house_5_ossian_sweet.jpg` at `1280x720`:
+
+```json
+{
+  "upload_response": {
+    "scene_id": "b8875295038b4e8083e4193009afda52",
+    "width": 3840,
+    "height": 2560,
+    "warnings": [
+      "FOV assumed: no usable EXIF focal length and sensor width; using ~65° horizontal field of view."
+    ]
+  },
+  "refined_metadata": {
+    "type": "frame",
+    "frame_index": 31,
+    "action": "TURN_LEFT",
+    "action_index": 3,
+    "latent_grid": [16, 16],
+    "pixel_shape": [512, 512],
+    "generated": {
+      "label": "generated (DiT hole refinement; unobserved regions synthesized, not ground truth)",
+      "filled": true,
+      "reason": "refined",
+      "pixel_fraction": 0.4733734130859375,
+      "latent_fraction": 0.54296875,
+      "bbox": [0, 0, 476, 512],
+      "latent_cells": 139,
+      "detail": null
+    },
+    "elapsed_ms": 659.255,
+    "refine_ms": 240.813,
+    "num_inference_steps": 4,
+    "sampler": "consistency",
+    "seed": 42
+  },
+  "label_title": "Generated region · 47% of view",
+  "label_detail": "generated (DiT hole refinement; unobserved regions synthesized, not ground truth) · 4 steps · 240.813 ms",
+  "ack": {"type": "ack", "seq": 1, "server_t": 1798522936414, "accepted": true},
+  "stats": "FPS\n11 FPS\nLATENCY\n17 ms\nCONNECTION\nconnected\nACTION\n—\nFRAMES\n425"
+}
+```
+
+Caveats: headless Chrome was used, not an interactive headed browser; all five
+images lacked usable EXIF focal length/sensor width, so every upload returned
+the `~65°` FOV-assumed warning; `house_7_lvg_living_room` reported `48%`
+generated view versus `47%` for the others because of its dimensions/aspect
+ratio; `warehouse_2_wollschlager@1280x1080` had an unusually fast refinement
+(`42.268 ms`) but was fully valid and consistent; and the backend log showed
+unrelated `/v1/models` 404 probes from a non-browser client, while per-run
+browser HTTP errors were `0`.
+
+Artifacts on the 4060 host, all gitignored under `backend/uploads/` and not
+committed: `backend/uploads/day20_browser/day20_browser_matrix.json`,
+`day20_host_facts.json`, `day20_browser_matrix.log`, `day20_backend.log`,
+`day20_browser_matrix.py`, and 15 viewport screenshots
+`<image>_<viewport>.png`; the five unchanged originals plus `IMAGES.txt` remain
+in `backend/uploads/day20_demo/`. Cleanup confirmed: all 15 scenes deleted via
+`DELETE /api/scenes/{scene_id}` -> `204` with scene directories removed, browser
+contexts closed, backend and Vite stopped (ports `8000` and `5173` closed),
+`git status --short` empty, HEAD still `4855892`; PR #70 and prior Day 20
+regression artifacts were not modified by this run.
+
+### Local host gate and CPU browser smoke (not 4060 evidence)
+
+Local host: Windows CPU only (`Python 3.13.3`, `torch 2.15.0+cpu`, CUDA
+unavailable), Chrome `159.0.8154.113`; branch synced to merged `main`
+`4855892`. Official `models/checkpoints/dit_hm3d_cd.pt` and
+`models/checkpoints/dit_hm3d.pt` are absent on this host, so the local browser
+smoke uses the smoke checkpoint and is not selected-path/CUDA evidence.
+
+#### Local full gate (Windows host, not 4060 evidence)
+
+```text
+$ .venv/Scripts/python.exe -m pytest -q
+372 passed, 2 skipped, 2 warnings in 172.11s (0:02:52)
+
+$ .venv/Scripts/ruff.exe check backend reconstruction models scripts dataset training
+All checks passed!
+
+$ cd frontend && npm test -- --run && npm run build && npx tsc --noEmit
+Test Files  12 passed (12)
+Tests       184 passed (184)
+vite build: dist/index.html 0.60 kB, dist/assets/index-fc6NO5xF.css 9.64 kB, dist/assets/index-BsIaE32y.js 241.86 kB, dist/assets/SceneViewer-BR06fue0.js 617.77 kB, built in 878ms
+tsc --noEmit: exit 0, no output
+
+$ .venv/Scripts/python.exe -m scripts.check_week1 --full
+CHECK               | STATUS | DETAIL
+layout:backend      | PASS   | 4 files
+layout:dataset      | PASS   | 4 files
+layout:models       | PASS   | 3 files
+layout:training     | PASS   | 3 files
+layout:frontend     | PASS   | 3 files
+layout:scripts      | PASS   | 3 files
+layout:requirements | PASS   | 2 files
+network:health      | PASS   | 200 status=ok
+network:video       | PASS   | 10 frames 640x480 10.3fps
+network:action      | PASS   | seq=1 accepted=True
+network:frontend    | PASS   | frontend\dist\index.html
+data:manifest       | PASS   | valid
+data:episodes       | PASS   | 2 episode(s) on disk with >=60 frames
+data:latents        | PASS   | ep_0001.npz (60, 4, 16, 16)
+
+14 passed, 0 failed
+
+$ .venv/Scripts/python.exe -m scripts.check_actions
+PASS: acks=100 accepted=100 p50=2.33ms p95=2.56ms max=3.32ms
+```
+
+#### Local CPU browser smoke (not selected-path evidence)
+
+Backend was started with the explicit CPU fallback and smoke checkpoint:
+`WORLDFORGE_DEPTH_MODEL_ID=depth-anything/Depth-Anything-V2-Small-hf`,
+`WORLDFORGE_DEPTH_DEVICE=cpu`,
+`WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_smoke.pt`,
+`WORLDFORGE_NUM_INFERENCE_STEPS=8`,
+`WORLDFORGE_HISTORY_NOISE_STD=0.0`,
+`WORLDFORGE_REFINEMENT_SAMPLER=auto` (`auto` resolves to `ddim` for this
+smoke checkpoint). Vite served `frontend/` on `127.0.0.1:5173`; Chrome 159
+headless uploaded the synthetic `backend/uploads/sample/source.png` through
+the real file input and UI.
+
+Observed flow: `POST /api/scenes` `200`, `POST /offer` `200`, connection
+`connected`, `TURN_LEFT` (`seq=1`) ack `accepted`, frame metadata states
+`pending` then `generated`. Generated label rendered:
+`Generated region · 48% of view` /
+`generated (DiT hole refinement; unobserved regions synthesized, not ground truth) · 8 steps · 3219.716 ms`.
+Stats overlay showed `10 FPS`, `Latency 15 ms`, `connected`. Console:
+`0` errors, `0` warnings, `0` exceptions. Viewport checks at `1280x720`,
+`1280x900`, `1280x1080`: no horizontal overflow; generated label, stats
+overlay and Reset button inside the stage frame; stage sticky and no
+stage/rail overlap; canvas visible. Captures remain local/gitignored under
+`backend/uploads/day20_browser/`.
+
+This smoke used the CPU smoke checkpoint at 8 steps (`ddim`) with the explicit
+V2 Small CPU depth fallback; it is not evidence for the official consistency
+student, `steps=4`, `sampler=consistency`, DA3 CUDA, or 4060 performance. The
+selected-path real-browser acceptance on the merged tree was completed in
+PR #69 (merged `4855892`) on the RTX 4060 at explicit 1280x720, 1280x900 and
+1280x1080 viewports with paired student config (`steps=4`,
+`sampler=consistency`, noise `0.0`), 0 console/page/network errors, 0.0 px
+layout shift, shown `4 steps · <ms> ms` detail matching frame metadata, and
+manual visual QC of the three captures; the fresh Day 20 4060 matrix above
+covers five approved images across the same three viewports.
+
 ### Final measured vs not-measured list
 
 Measured:
@@ -1667,6 +1979,10 @@ Measured:
 - Merged-tree 4060 regression: `294 passed, 2 skipped, 3 warnings` in
   `34.60s`; `dataset.validate` OK `30 episode(s), 1800 frame(s)`; forbidden
   artifact `git ls-files` empty.
+- Windows local gate (CPU host, not 4060 evidence): `372 passed, 2 skipped,
+  2 warnings`; ruff clean; frontend `12` files / `184` tests, build OK, `tsc`
+  exit 0; `check_week1 --full` `14 passed, 0 failed`; `check_actions` PASS;
+  local CPU smoke at 8 steps/ddim verified UI plumbing only.
 - Official aligned-grid 4-step consistency student (`dit_hm3d_cd.pt`, step
   2000, SHA `bd32c7d6...053c`, `sampler=consistency`, `history_noise_std=0.0`)
   vs 8-step DDIM teacher (`dit_hm3d.pt`, step 5000, `sampler=ddim`, seed 42,
@@ -1692,10 +2008,11 @@ Measured:
 - 3-step consistency was officially evaluated and is not selected; schedule
   convention resolved in `6150302` by aligned-grid retrain; mis-pairing guard
   merged in PR #68.
-- Browser evidence remains automated-only (headless Chrome), no manual visual
-  QC; viewport facts at 1280x720, 1280x900, and 1280x1080 belong to
-  Omkarnadh's frontend run (PR #69) and are not duplicated in this data
-  evidence log; the Day 18 automated capture viewport was not recorded.
+- Browser evidence: PR #69 (merged `4855892`) accepted the selected path with
+  manual visual QC of three headless captures at 1280x720, 1280x900 and
+  1280x1080; the fresh Day 20 15-run matrix on five approved images across the
+  same viewports was automated-only (headless Chrome 159), no manual visual
+  inspection; the Day 18 automated capture viewport was not recorded.
 
 Not measured / rejected:
 
