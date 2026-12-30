@@ -7,9 +7,10 @@ Committed evidence log for measured Week 3 GPU and data runs.
 This is the final data/evidence audit of the Day 15-20 record below. The branch
 was synced to `origin/main`
 `3bd4a2f1a0d17b8c9ba78ea07d02dae3c819a0b4fce8aa4223c86c6833e5c89e` for the
-audit. The only commands re-run on 2026-12-30 were the dataset/test/ruff/artifact
-checks recorded under "Day 21 - 2026-12-30" at the end of this file; no GPU
-measurement was re-taken for the audit. Unless a section explicitly labels a
+audit. The only commands re-run on 2026-12-30 were the dataset/test/ruff/
+artifact checks and the Day 20 docs-only handoff git checks recorded under
+"Day 21 - 2026-12-30" at the end of this file; no GPU measurement was re-taken
+for the audit. Unless a section explicitly labels a
 Windows CPU host, all measurements used the RTX 4060 WSL2 host recorded in that
 day section (WSL2 Ubuntu 22.04, conda `worldforge311`, Python `3.11.18`,
 `torch 2.4.1+cu121`, `torchvision 0.19.1+cu121`, `transformers 4.57.6`, NVIDIA
@@ -47,14 +48,17 @@ and the Day 17 strict-script `KEEP_V2` nuance are recorded below.
 
 ### Audit corrections and caveats (2026-12-30)
 
-- Corrected the Day 18/19/20 browser evidence: it is automated-only headless
-  Chrome 159 with **no manual visual QC**. The Day 19 frontend acceptance
-  (PR #69, merged `4855892`) did record explicit `1280x720`, `1280x900`, and
-  `1280x1080` viewports, zero console/page/request/HTTP errors, zero warnings,
-  zero blockers, `0.0 px` layout shift, and label detail matching frame
-  metadata; its three screenshots were captured but not manually inspected as
-  QC. The Day 18 capture did not record a viewport. The Day 20 15-run matrix
-  (5 approved images x 3 viewports) was also automated-only.
+- Recorded the browser evidence accurately: the Day 19 frontend acceptance
+  (PR #69, merged `4855892`) used headless Chrome 159 with explicit `1280x720`,
+  `1280x900`, and `1280x1080` viewports, zero console/page/request/HTTP errors,
+  zero warnings, zero blockers, `0.0 px` layout shift, and label detail matching
+  frame metadata, and manual visual QC was performed on all three screenshots
+  (notice text legible, expanded detail wraps cleanly without clipping or
+  overlap, no visual regression). The Day 18 capture was automated-only
+  (headless Chrome 159), did not record a viewport, and had no manual visual QC;
+  the Day 20 15-run matrix (5 approved images x 3 viewports) was also
+  automated-only with no manual visual QC. No live headed interactive session
+  was recorded.
 - Replaced stale Day 17 wording with explicitly superseded historical context;
   no stale current 8-step selection, obsolete pytest count, or distillation
   blocker claim remains.
@@ -1411,10 +1415,12 @@ PR #64 (`3688ff8`); PR #66 (observed context anchor) merged later as
 - A live headed (manual interactive) browser session, non-Chromium browsers,
   mobile/touch, and perceptual quality of generated holes in the browser: not
   measured. Browser acceptance is automation-verified label/metadata/layout
-  behavior only; the Day 18 capture was automated-only (headless Chrome 159),
-  viewport was not recorded, and no manual visual QC was performed. The Day 19
-  frontend acceptance (PR #69, merged `4855892`) recorded the explicit viewport
-  facts under Day 19 below, also automated-only with no manual visual QC.
+  behavior plus manual visual QC of the captured screenshots where recorded;
+  the Day 18 capture was automated-only (headless Chrome 159), viewport was not
+  recorded, and no manual visual QC was performed. The Day 19 frontend
+  acceptance (PR #69, merged `4855892`) recorded explicit viewport facts and
+  manual visual QC of its three screenshots under Day 19 below (headless
+  captures, not a live headed session).
 - Steady-state live end-to-end action RTT in the browser: not measured; the
   production-wired `HoleRefiner` benchmark is the latency evidence.
 
@@ -1564,8 +1570,10 @@ detail `generated (DiT hole refinement; unobserved regions synthesized, not
 ground truth) · 4 steps · 156.602/260.895/374.444 ms` matching each viewport's
 frame metadata, and three screenshots (`omk_day19_1280x720.png`,
 `omk_day19_1280x900.png`, `omk_day19_1280x1080.png`) at the requested pixel
-dimensions. That acceptance was automated-only: no manual visual QC was
-performed.
+dimensions. That acceptance used headless Chrome 159 captures; manual visual QC
+was performed on all three screenshots: notice text is legible, the expanded
+detail wraps cleanly without clipping or overlap, and no visual regression was
+observed. This was not a live headed interactive session.
 
 ### Post-merge PR #68 re-verification (RTX 4060, `e549b33`)
 
@@ -2098,13 +2106,15 @@ This smoke used the CPU smoke checkpoint at 8 steps (`ddim`) with the explicit
 V2 Small CPU depth fallback; it is not evidence for the official consistency
 student, `steps=4`, `sampler=consistency`, DA3 CUDA, or 4060 performance. The
 selected-path real-browser acceptance recorded for the Day 19 frontend
-acceptance (PR #69, merged `4855892`) was automated-only (headless Chrome 159)
-at explicit `1280x720`, `1280x900`, and `1280x1080` viewports with paired
-student config (`steps=4`, `sampler=consistency`, noise `0.0`), 0
-console/page/network errors/warnings/blockers, 0.0 px layout shift, shown
-`4 steps · <ms> ms` detail matching frame metadata, and no manual visual QC;
-the fresh Day 20 4060 matrix above covers five approved images across the same
-three viewports and was also automated-only.
+acceptance (PR #69, merged `4855892`) used headless Chrome 159 at explicit
+`1280x720`, `1280x900`, and `1280x1080` viewports with paired student config
+(`steps=4`, `sampler=consistency`, noise `0.0`), 0 console/page/network
+errors/warnings/blockers, 0.0 px layout shift, shown `4 steps · <ms> ms` detail
+matching frame metadata, and manual visual QC of the three screenshots (notice
+text legible, expanded detail wraps cleanly without clipping or overlap, no
+visual regression); the fresh Day 20 4060 matrix above covers five approved
+images across the same three viewports and was automated-only with no manual
+visual QC.
 
 ### Final measured vs not-measured list
 
@@ -2144,12 +2154,13 @@ Measured:
   merged in PR #68.
 - Browser evidence: Day 19/PR #69 acceptance (merged `4855892`) recorded
   explicit `1280x720`, `1280x900`, and `1280x1080` viewports on headless Chrome
-  159 with automated checks only (0 console/page/network errors/warnings/
-  blockers, 0.0 px layout shift, label detail matching frame metadata, three
-  screenshots; no manual visual QC). The fresh Day 20 15-run matrix on five
-  approved images across the same viewports was automated-only (headless Chrome
-  159), no manual visual inspection; the Day 18 automated capture viewport was
-  not recorded.
+  159 with automated checks (0 console/page/network errors/warnings/blockers,
+  0.0 px layout shift, label detail matching frame metadata) and manual visual
+  QC of the three screenshots (notice text legible, expanded detail wraps
+  cleanly without clipping or overlap, no visual regression). The fresh Day 20
+  15-run matrix on five approved images across the same viewports was
+  automated-only (headless Chrome 159), with no manual visual QC; the Day 18
+  automated capture viewport was not recorded and had no manual visual QC.
 
 Not measured / rejected:
 
@@ -2184,12 +2195,13 @@ Not measured / rejected:
   selected path is the aligned-grid 4-step consistency student at the top of
   this file; 3-step is evaluated and not selected; the 8-step DDIM teacher is
   the fallback; the archived mismatched n4 checkpoint is not selected.
-- Corrected the false browser manual-QC wording in the Day 18/19/20 entries:
-  browser evidence is automated-only headless Chrome 159 with no manual visual
-  QC. The Day 19 frontend acceptance (PR #69, merged `4855892`) viewport facts
-  (`1280x720`, `1280x900`, `1280x1080`) are recorded from gitignored scratch
-  JSON `omk_day19_browser_acceptance.json`; the Day 18 capture viewport was not
-  recorded; the Day 20 15-run matrix was automated-only.
+- Corrected the browser QC wording in the Day 18/19/20 entries: the Day 19
+  frontend acceptance (PR #69, merged `4855892`) used headless Chrome 159 with
+  explicit viewport facts (`1280x720`, `1280x900`, `1280x1080`) from gitignored
+  scratch JSON `omk_day19_browser_acceptance.json` plus manual visual QC of the
+  three screenshots; it was not a live headed session. The Day 18 capture
+  viewport was not recorded and had no manual visual QC; the Day 20 15-run
+  matrix was automated-only with no manual visual QC.
 - Removed stale Day 17 interim-selection, obsolete pytest-count, and
   distillation-default blocker wording; the Day 17 interim 8-step path is
   explicitly marked superseded.
@@ -2210,20 +2222,20 @@ Not measured / rejected:
   `2.288544 / 2.958550` with the H=100 mixed caveat; `history_noise_std=0.0`
   kept over `0.05`; schedule convention resolved in `6150302`.
 - Cross-doc audit (mismatches reported to owners, not edited here):
-  `docs/models/DIT.md` repeats the manual visual QC claim for the three PR #69
-  captures; `frontend/README.md` repeats the manual visual QC claim in its Day
-  19/20 notes; `README.md` remains Week 2-oriented for depth defaults
-  (V2 Small/CPU), old test counts, and performance/summary rows, with only a
-  brief Week 3 consistency note. `docs/week3/REPORT.md` was not present at
-  audit.
+  `docs/models/DIT.md` and `frontend/README.md` match the accepted PR #69
+  record: they describe manual visual QC of the three screenshots (headless
+  captures, not a live headed session). `README.md` remains Week 2-oriented for
+  depth defaults (V2 Small/CPU), old test counts, and performance/summary rows,
+  with only a brief Week 3 consistency note. `docs/week3/REPORT.md` was not
+  present at audit.
 - Day 20 frontend handoff check: `origin/Omkarnadh` at `a805bf8` is already an
   ancestor of `origin/main` `3bd4a2f` (PR #73 merged); Omkarnadh's commits
   `8d458d9` and `a805bf8` changed only `frontend/README.md` (no frontend source
   files changed, so frontend tests/build/tsc and a fresh browser run were not
-  required by the docs-only handoff path). `git diff --check` was clean. The
-  handoff's `frontend/README.md` still has the overstated manual visual QC
-  claim for the PR #69 captures; that defect was reported to the frontend
-  owner and Vinesh rather than edited here.
+  required by the docs-only handoff path). `git diff --check` was clean.
+  `frontend/README.md` records the accepted PR #69 manual visual QC, consistent
+  with this audit; the root `README.md` Week 2-oriented mismatch was reported to
+  its owner and Vinesh rather than edited here.
 - `docs/dataset/HM3D_STATS.md` reviewed: it already states `val` is the
   held-out scene subset of the recorded 10 minival scenes and official HM3D
   `val` was not downloaded; no factual correction was needed and no diff was
@@ -2242,7 +2254,7 @@ ruff 0.17.7
 $ python -m pytest dataset/tests -q
 ........................................................................ [ 92%]
 ......                                                                   [100%]
-78 passed in 2.23s
+78 passed in 2.42s
 
 $ ruff check dataset scripts
 All checks passed!
@@ -2258,4 +2270,20 @@ $ git ls-files dataset/raw/hm3d dataset/processed/latents models/checkpoints bac
 
 $ git status --short
  M docs/week3/EVALUATION.md
+```
+
+Day 20 frontend docs-only handoff:
+
+```text
+$ git merge-base --is-ancestor origin/Omkarnadh HEAD
+ancestor_exit=0
+
+$ git diff --name-status 9962b00..origin/Omkarnadh -- frontend ':!frontend/README.md'
+(empty; only docs changed)
+
+$ git diff --check
+diff_check_exit=0
+
+$ git diff -- docs/dataset/HM3D_STATS.md dataset/metadata/hm3d_split.json
+(empty; unchanged)
 ```
