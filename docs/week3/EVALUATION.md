@@ -2,6 +2,83 @@
 
 Committed evidence log for measured Week 3 GPU and data runs.
 
+## Current status and Day 21 audit summary (2026-12-30)
+
+This is the final data/evidence audit of the Day 15-20 record below. The branch
+was synced to `origin/main`
+`3bd4a2f1a0d17b8c9ba78ea07d02dae3c819a0b4fce8aa4223c86c6833e5c89e` for the
+audit. The only commands re-run on 2026-12-30 were the dataset/test/ruff/
+artifact checks and the Day 20 docs-only handoff git checks recorded under
+"Day 21 - 2026-12-30" at the end of this file; no GPU measurement was re-taken
+for the audit. Unless a section explicitly labels a
+Windows CPU host, all measurements used the RTX 4060 WSL2 host recorded in that
+day section (WSL2 Ubuntu 22.04, conda `worldforge311`, Python `3.11.18`,
+`torch 2.4.1+cu121`, `torchvision 0.19.1+cu121`, `transformers 4.57.6`, NVIDIA
+GeForce RTX 4060 Laptop GPU).
+
+### Selected path and config pairing (authoritative)
+
+| Item | Identity / status |
+|---|---|
+| **Selected student** | Local gitignored `models/checkpoints/dit_hm3d_cd.pt`; `59,237,952` bytes; SHA256 `bd32c7d6050ab25ebcf7afe3c8b5d07442633eff3340aae17a5c2883522e053c`; `step=2000`, `seed=42`, `sampler=consistency`, `sigma_data=0.7`, `n_timesteps=3`, schedule `[999, 666, 333, 0]` (matches the 4-step inference grid) |
+| **Paired inference settings** | `WORLDFORGE_NUM_INFERENCE_STEPS=4`, `WORLDFORGE_HISTORY_NOISE_STD=0.0`, `WORLDFORGE_REFINEMENT_SAMPLER=auto` (resolves to `consistency`); `WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_cd.pt` |
+| **Teacher fallback** | Local gitignored `models/checkpoints/dit_hm3d.pt`; `88,881,074` bytes; SHA256 `554bd9e975ed1affcc6c569661e6659bfa645e971d48a139cbf965fd76bab9be`; `step=5000`, `seed=42`; 8-step DDIM |
+| **Not selected** | 3-step consistency student (evaluated; values below); 1-2-step consistency and 4/3/2-step DDIM (quality gate failures); archived mismatched `n_timesteps=4` student `dit_hm3d_cd_n4.pt` (local/gitignored, SHA prefix `0b10461b...`) |
+| **Mis-pairing guard** | `RefinementPairingError` rejects the student at `steps=8` (unmeasured) and the teacher at `steps=4` (rejected by quality gate); merged in PR #68 (`e549b33`) |
+| **Checkpoint handoff** | Open; both checkpoints stay local/gitignored and are never committed. Reproduce path is the tracked training script plus the recorded metadata/SHA256. |
+
+### Headline measured evidence
+
+| Evidence | Selected 4-step student | 8-step DDIM teacher | Caveat |
+|---|---:|---:|---|
+| Held-out minival `val` (`ep_1022`-`ep_1030`, 9 episodes/504 windows, seed 42, 25% hole), full PSNR/SSIM | `21.8195 dB / 0.768787` | `19.2619 dB / 0.695431` | Re-confirmed identical on merged main Day 20; not official HM3D `val` |
+| Held-out hole PSNR/SSIM | `16.3473 dB / 0.337820` | `13.8064 dB / 0.220720` | Same 25% hole protocol |
+| Production-style held-out (real `HoleRefiner`, ~50% right-half hole, 9 samples), full PSNR/SSIM | `11.9645 dB / 0.458313` | `10.0963 dB / 0.448467` | Fidelity under production conditioning, not real-hole GT |
+| Production-style hole PSNR/SSIM | `8.9542 dB / -0.058434` | `7.0860 dB / -0.079321` | Hole SSIM negative for all paths; student slightly better than teacher here but still negative |
+| Rollout H=30 latent MSE / drift | `0.478557 ± 0.073141 / 0.086535 ± 0.020720` | `1.845455 ± 0.516533 / 1.860918 ± 0.434118` | 30 grounded steps |
+| Rollout H=100 latent MSE / drift | `0.618420 ± 0.148316 / 0.156827 ± 0.066466` | `2.288544 ± 0.409806 / 2.958550 ± 0.696026` | 56 grounded + 44 unsupervised `repeat_last` steps; H=100 mixed caveat vs archived n4 (see Day 18) |
+| Production-wired latency (warm, 12 rounds/config), median refine / elapsed / wall+sync | `36.85 / 101.68 / 114.76 ms` | `58.28 / 120.70 / 132.78 ms` | ~1.15-1.4x total median speedup across runs, refine loop ~1.6-1.8x, **not 2x** end-to-end |
+| 3-step consistency (evaluated, not selected) | held-out `21.6876 / 0.758805` full, `16.2450 / 0.334647` hole; production-style `12.4054 / 0.412763` full, `9.3952 / -0.157345` hole | - | SSIM clearly worse than teacher on production-style; not shipped |
+| `history_noise_std` | `0.0` kept | - | `0.05` gives only marginal latent-MSE change and slightly worse drift (exact table in Day 18) |
+
+Depth: `depth-anything/DA3METRIC-LARGE` on CUDA RTX 4060 is the selected
+production depth path (`depth_target_long_side=1280`), with V2 Small as the
+configuration-only fallback; CPU fallback is out of scope. Day 16/17 evidence
+and the Day 17 strict-script `KEEP_V2` nuance are recorded below.
+
+### Audit corrections and caveats (2026-12-30)
+
+- Recorded the browser evidence accurately: the Day 19 frontend acceptance
+  (PR #69, merged `4855892`) used headless Chrome 159 with explicit `1280x720`,
+  `1280x900`, and `1280x1080` viewports, zero console/page/request/HTTP errors,
+  zero warnings, zero blockers, `0.0 px` layout shift, and label detail matching
+  frame metadata, and manual visual QC was performed on all three screenshots
+  (notice text legible, expanded detail wraps cleanly without clipping or
+  overlap, no visual regression). The Day 18 capture was automated-only
+  (headless Chrome 159), did not record a viewport, and had no manual visual QC;
+  the Day 20 15-run matrix (5 approved images x 3 viewports) was also
+  automated-only with no manual visual QC. No live headed interactive session
+  was recorded.
+- Replaced stale Day 17 wording with explicitly superseded historical context;
+  no stale current 8-step selection, obsolete pytest count, or distillation
+  blocker claim remains.
+- Added missing provenance notes: teacher SHA256 cross-references, depth retest
+  commands/artifacts and strict-script verdict label, history-noise commands and
+  log names, and scratch selection-screen checkpoint provenance.
+- No official HM3D `val` claim: all held-out evidence uses the recorded minival
+  subset (`ep_1022`-`ep_1030`). No real-hole ground truth exists; production-style
+  hole SSIM is negative for all paths.
+- No forbidden artifacts are committed (`dataset/raw/hm3d`,
+  `dataset/processed/latents`, `models/checkpoints`, `backend/uploads`,
+  `weights`, `docs/team` are untracked/empty in `git ls-files`). Scratch
+  evidence stays under gitignored `backend/uploads/` and `models/checkpoints/`.
+- `docs/dataset/HM3D_STATS.md` was reviewed and already states that `val` is the
+  held-out minival scene subset and official HM3D `val` was not downloaded; no
+  factual edit was needed. `docs/week3/REPORT.md` was not present at audit.
+  Overlapping claims in `docs/models/DIT.md`, `README.md`, and
+  `frontend/README.md` were cross-checked and mismatches were reported to their
+  owners rather than edited here.
+
 ## Day 15 - 2026-12-24 - Held-out data, checkpoint, 8-step and rollout baseline
 
 ### Host and package versions
@@ -30,6 +107,8 @@ local/gitignored under `dataset/raw/hm3d/`. No HM3D data is committed.
 
 - Local gitignored path: `models/checkpoints/dit_hm3d.pt`
 - Size: `88,881,074` bytes (`84.76 MB`)
+- SHA256: `554bd9e975ed1affcc6c569661e6659bfa645e971d48a139cbf965fd76bab9be`
+  (recorded on Day 17 and re-verified Day 20 on the same file)
 - `load_checkpoint` metadata: `step=5000`, `episodes=21`, `seed=42`,
   `final_loss=0.20632047951221466`
 - Loaded model parameter device: `cuda:0`
@@ -152,7 +231,9 @@ $ git status --short
 - CUDA: `torch.cuda.is_available() = True`, 1 device visible
 - Packages: `torch 2.4.1+cu121`, `torchvision 0.19.1+cu121`, `transformers 4.57.6`
 - Checkpoint: local gitignored `models/checkpoints/dit_hm3d.pt`, `step=5000`,
-  `episodes=21`, `seed=42`, `88,881,074` bytes
+  `episodes=21`, `seed=42`, `88,881,074` bytes, SHA256
+  `554bd9e975ed1affcc6c569661e6659bfa645e971d48a139cbf965fd76bab9be`
+  (re-verified Day 17/Day 20)
 - Split: recorded minival held-out subset (`val` in `hm3d_split.json`:
   `ep_1022`-`ep_1030`, 9 episodes, 540 frames); official HM3D `val` was not
   downloaded
@@ -245,8 +326,9 @@ baseline, steps=4 loses 1.2248 dB full-frame PSNR and 0.8309 dB hole PSNR
 (and 0.079478 full-frame SSIM), steps=3 loses 5.3644 dB full-frame PSNR, and
 steps=2 loses 7.1013 dB full-frame PSNR. The CLI reports mean refine time only;
 median `refine_ms` and total `elapsed_ms` are not emitted by this evaluation
-CLI. Keep 8 steps as the default; consistency-distillation scoping belongs to
-Pavan/lead.
+CLI. At Day 16 this left 8-step DDIM as the interim default; consistency
+distillation later became the Day 18 selected path (4-step aligned-grid
+student, summarized at the top of this file).
 
 ### Depth benchmark on RTX 4060
 
@@ -587,18 +669,19 @@ no `depth.npy`, `depth.png`, or `normals.png` were created.
   Day 16 `models.dit.eval_hm3d` CLI; median/elapsed telemetry was added in PR
   #59 and is recorded in the Day 17 verification below.
 
-## Day 17 - 2026-12-26 - Selected sampler verification on RTX 4060
+## Day 17 - 2026-12-26 - Interim 8-step DDIM verification on RTX 4060 (superseded by Day 18)
 
 ### Selection and checkpoint identity
 
-- **Selected path at Day 17 (superseded by Day 18):** 8-step DDIM fallback.
-  The Day 16 sweep rejected steps 4, 3, and 2 against the quality gate, so 8
-  steps were selected on Day 17. No consistency-distillation code or checkpoint
-  was present on `main` at verification time (`b777ee8`); Pavan's Day 17
-  default reconciliation was not yet merged (`models/dit/refine.py` still
-  defaulted to 10 while eval/rollout/action-loop/backend defaulted to 8). Model
-  code was not modified in the Day 17 pass. Day 18 (PR #64) selects the
-  4-step consistency student instead.
+- **Historical Day 17 interim path (superseded by Day 18; not current):**
+  8-step DDIM. The Day 16 sweep rejected steps 4, 3, and 2 against the quality
+  gate, so 8-step DDIM remained the interim path pending distillation. At
+  verification commit `b777ee8`, consistency-distillation code and checkpoint
+  had not yet landed, and Pavan's Day 17 step-default reconciliation was not
+  merge-ready (`models/dit/refine.py` callable default was `10` while
+  eval/rollout/action-loop/backend defaults were `8`). Model code was not
+  modified in the Day 17 pass. Since Day 18 (PR #64), the selected path is the
+  aligned-grid 4-step consistency student summarized at the top of this file.
 - **Checkpoint:** local gitignored `models/checkpoints/dit_hm3d.pt`,
   `88,881,074` bytes, SHA256
   `554bd9e975ed1affcc6c569661e6659bfa645e971d48a139cbf965fd76bab9be`,
@@ -728,12 +811,36 @@ $ git status --short
 
 Team-facing depth write-up is kept outside the tracked repo; scratch outputs are under gitignored `backend/uploads/depth_quality/retest/`.
 
+Host for this follow-up: WSL2 Ubuntu 22.04, conda `worldforge311`, Python
+`3.11.18`, `torch 2.4.1+cu121`, `torchvision 0.19.1+cu121`,
+`transformers 4.57.6`, `torch.cuda.is_available() = True`, NVIDIA GeForce RTX
+4060 Laptop GPU (`8188 MiB`).
+
+Evidence commands (run on the RTX 4060 host on 2026-12-26; scratch outputs
+under gitignored `backend/uploads/depth_quality/retest/`): quality re-test
+`python -u backend/uploads/depth_quality/retest/retest_ab.py` -> `run_ab.log` /
+`results.json` / `summarize_retest.py` -> `summary_ab.txt` (600 frames across
+`ep_1001` + `ep_1022`-`ep_1030`, 5 models); high-resolution probe
+`bash backend/uploads/depth_quality/retest/run_highres_probe.sh` ->
+`highres_probe.log` / `da3_res_probe.json`; post-merge upload checks used
+`retest/retest_prod_upload.py` (`prod_upload_merged_720.json`,
+`prod_upload_merged_1080.json`) and V2 production check
+`retest/verify_merged_v2.py` (`merged_v2_check.json`).
+
 ### Quality re-test verdict (all 600 HM3D frames, RTX 4060)
 
 - **Review confirmed:** V2 Small's raw HF-pipeline depth is direction-inverted (`599/600` negative slope, mean raw rho `-0.9300`; production `depth.run()` saved `depth.npy` rho `-0.8725`, near-quartile mean `0.7774` > far-quartile `0.1233`).
 - After sign-correcting V2 (`-raw` only), V2 delta1/AbsRel stay `0.7726/0.2085`; corrected rho becomes `0.9300` (aligned `0.9307`), slightly above DA3 raw rho `0.8860..0.9160`.
 - **DA3METRIC-LARGE** wins the scale-shift-aligned error metrics decisively: delta1 `0.9437` vs `0.7726`, AbsRel `0.0721` vs `0.2085`, better on all `10/10` episodes, paired 95% CIs exclude 0 (`delta1 +0.1711 [+0.1584,+0.1840]`, `AbsRel -0.1365 [-0.1490,-0.1246]`), frame wins `90.7%/93.0%`.
 - **Final verdict: `DA3METRIC-LARGE` on the RTX 4060** (GPU median latency `122.6 ms` vs V2 `121.8 ms`, peak VRAM `2082.6/2286.0 MB`, fits the 4060). V2 Small is only the fallback (its sign fix is merged via PR #60; verified below). CPU fallback is out of scope per team direction (production/testing is 4060-only).
+- **Strict-script label note:** `retest_ab.py` / `summary_ab.txt` print
+  `VERDICT: KEEP_V2` because the strict rule additionally requires a corrected
+  rank-correlation (rho) win over sign-corrected V2 (V2 corrected rho `0.9300`
+  vs DA3METRIC-LARGE `0.9160`, aligned `0.9195`). The team Day 17 decision
+  selected `DA3METRIC-LARGE` (GO, GPU-only) on the scale-shift-aligned error
+  metrics, where it wins decisively (delta1/AbsRel better on 10/10 episodes,
+  paired 95% CIs exclude 0). Both labels are recorded for transparency; the
+  selected production depth model is DA3METRIC-LARGE.
 
 ### High-resolution probe and production implementation (merged via PR #60)
 
@@ -755,7 +862,7 @@ Team-facing depth write-up is kept outside the tracked repo; scratch outputs are
   - default target `1280`: HTTP `200`, `scene_ready=true`, `depth_shape=966x1288`, `depth_process_res=1288`, finite `0..1`, normals decoded length `1.000015..1.001859`, forward `1.813 s`, request total `24.487 s` (`retest/prod_upload_merged_720.json`).
   - target `1920`: HTTP `200`, `scene_ready=true`, `depth_shape=1456x1932`, `depth_process_res=1932`, finite `0..1`, normals decoded length `0.997367..1.002227`, forward `3.594 s`, request total `28.432 s` (`retest/prod_upload_merged_1080.json`).
 - Post-merge V2 production check (`retest/verify_merged_v2.py`, `depth.run()` on HM3D `ep_1001/000000`, `device="cuda"`): saved `depth.npy` shape `128x128`, rho vs GT **`+0.871402`**, fitted slope **`+0.332967`**, near-quartile saved mean **`0.223265`** < far-quartile **`0.875746`** (`retest/merged_v2_check.json`). V2 sign bug is fixed on `main`.
-- Blocker at Day 17 follow-up (resolved by PR #64, merged into `main` as `3688ff8`): consistency distillation was still absent on `main` (no distillation code or `dit_hm3d_cd.pt` checkpoint); Pavan's merged PR #61 is history-noise stabilization, not distillation, and `models/dit/refine.py` callable default `num_inference_steps` was still `10` while its CLI and eval/backend defaults were `8`. PR #64 adds `models/dit/train_consistency.py`, the checkpoint sampler schema, and sets the `refine_latents` default to `8` (while the paired student config uses `steps=4` + `sampler=auto`).
+- Day 17 follow-up had two unresolved items, both resolved by PR #64 (merged into `main` as `3688ff8`): consistency-distillation code and checkpoint had not yet landed, and the `models/dit/refine.py` callable default `num_inference_steps` was `10` while its CLI and eval/backend defaults were `8`. Pavan's merged PR #61 is history-noise stabilization, not distillation. PR #64 adds `models/dit/train_consistency.py`, the checkpoint sampler schema, and sets the `refine_latents` default to `8` (while the paired student config uses `steps=4` + `sampler=auto`).
 
 ## Day 18 - 2026-12-27 - Consistency distillation productionization and acceptance (review fixes applied)
 
@@ -969,13 +1076,21 @@ retrain) and official confirmation:
 | **Official 4-step consistency student (aligned grid)** | **21.8195 dB / 0.768787** | **16.3473 dB / 0.337820** | **16.2068 dB / 0.324169** |
 | Official 3-step consistency student (not selected) | 21.6876 dB / 0.758805 | 16.2450 dB / 0.334647 | 16.0860 dB / 0.321117 |
 
-Checkpoint/config identity for the table: teacher rows use
+Checkpoint/config identity and provenance for the table: teacher rows use
 `models/checkpoints/dit_hm3d.pt` (step 5000) at 8-step or 4-step DDIM, seed 42;
 consistency rows use `models/checkpoints/dit_hm3d_cd.pt` (step 2000,
-`sampler=consistency`) at 4 or 3 steps; scratch rows are the pre-retrain
-scratch student (not a deliverable). Commands are the `eval_hm3d` commands
-above and the Day 16 sweep (`--steps 8/4/3`, same split, seed, and 9-sample
-hole protocol).
+`sampler=consistency`, aligned schedule `[999, 666, 333, 0]`) at 4 or 3 steps;
+scratch rows are the pre-retrain scratch student run with the original 5-point
+schedule `[999, 749, 500, 250, 0]` (2000 steps, seed 42, `sampler=consistency`,
+not a deliverable, recorded in gitignored
+`backend/uploads/distill_test/n4_2000/cd_eval_2000steps.json` and
+`prod_wired_eval_4step.log` for scratch checkpoint
+`prod_cd_student_2000steps.pt`; the 1-2-step gate best values are the EMA
+1-step row in the same JSON and are distinct from the archived official
+mismatched n4 checkpoint row in the retrain comparison above). Commands are
+the `eval_hm3d` commands above and the Day 16 sweep (`--steps 8/4/3`, same
+split, seed, and 9-sample hole protocol), all on the RTX 4060 host and date
+recorded in this Day 18 section.
 
 The official 4-step student beats the 8-step DDIM teacher by `+2.5576 dB`
 full-frame PSNR / `+0.073356` SSIM and `+2.5409 dB` hole PSNR / `+0.117100`
@@ -1058,9 +1173,21 @@ the recorded trajectory than the 8-step DDIM teacher.
 ### History-noise ablation on RTX 4060
 
 Teacher `models/checkpoints/dit_hm3d.pt` (step 5000), 8-step DDIM,
-`history_noise_std` `0.0`/`0.05`, `val`, seed 42, same rollout protocol and
-command as above (`models.dit.rollout_eval` with `--history-noise-std 0.0` or
-`0.05`):
+`history_noise_std` `0.0`/`0.05`, `val`, seed 42, same rollout protocol as
+above. Commands (RTX 4060, 2026-12-27; scratch wrapper
+`backend/uploads/depth_quality/retest/run_history_noise_4060.sh`, logs
+`history_noise_4060_0.0.log` and `history_noise_4060_0.05.log`):
+
+```bash
+python -u -m models.dit.rollout_eval \
+  --checkpoint models/checkpoints/dit_hm3d.pt \
+  --rollout-horizons 30 100 --split val --steps 8 \
+  --history-noise-std 0.0 --device cuda --seed 42
+python -u -m models.dit.rollout_eval \
+  --checkpoint models/checkpoints/dit_hm3d.pt \
+  --rollout-horizons 30 100 --split val --steps 8 \
+  --history-noise-std 0.05 --device cuda --seed 42
+```
 
 | `history_noise_std` | H=30 latent MSE | H=30 drift | H=100 latent MSE | H=100 drift |
 |---:|---:|---:|---:|---:|
@@ -1114,8 +1241,10 @@ config (`WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_cd.pt`,
 `WORLDFORGE_REFINEMENT_SAMPLER=auto`), activates an uploaded scene via
 `GET /api/scenes/{id}/scene`, negotiates a real aiortc offer/video/DataChannel,
 receives frames, sends `TURN_LEFT`, and checks ack, metadata, and observed-region
-geometry against the rendered turned frame. Re-run with the aligned-grid
-official checkpoint (SHA256 `bd32c7d6...`).
+geometry against the rendered turned frame. Command:
+`python backend/uploads/distill_test/live_webrtc_acceptance.py` (RTX 4060,
+2026-12-27; output JSON below). Re-run with the aligned-grid official
+checkpoint (SHA256 `bd32c7d6...`).
 
 Key fields from `backend/uploads/distill_test/live_webrtc_acceptance.json`
 (device `NVIDIA GeForce RTX 4060 Laptop GPU`; omitted fields include port,
@@ -1215,11 +1344,10 @@ performed and the viewport was not recorded in that capture.
 
 ### Review fixes applied for PR #64
 
-1. **Stale/false doc claims:** Day 17 selection is marked superseded by Day 18;
-   the stale Day 17 `32 passed` pytest line is replaced with the current
-   re-run; the external depth-quality link is removed; the
-   Day 17 follow-up "consistency distillation still absent / refine_latents
-   defaults to 10" blocker is marked resolved by PR #64; and this section no
+1. **Stale/false doc claims:** the Day 17 interim 8-step path is marked
+   superseded by Day 18; the outdated Day 17 pytest count is replaced with the
+   current re-run; the external depth-quality link is removed; the Day 17
+   follow-up blocker note is marked resolved by PR #64; and this section no
    longer says "uncommitted / no push/PR update".
 2. **Schedule convention mismatch:** documented above and in
    `models/dit/train_consistency.py` / `models/dit/refine.py`, locked by a unit
@@ -1286,9 +1414,13 @@ PR #64 (`3688ff8`); PR #66 (observed context anchor) merged later as
   tests still use tiny CPU synthetic models.
 - A live headed (manual interactive) browser session, non-Chromium browsers,
   mobile/touch, and perceptual quality of generated holes in the browser: not
-  measured. Browser acceptance is automation-verified label/metadata/stream
-  behavior plus manual visual QC of the three headless captures in PR #69
-  (merged `4855892`).
+  measured. Browser acceptance is automation-verified label/metadata/layout
+  behavior plus manual visual QC of the captured screenshots where recorded;
+  the Day 18 capture was automated-only (headless Chrome 159), viewport was not
+  recorded, and no manual visual QC was performed. The Day 19 frontend
+  acceptance (PR #69, merged `4855892`) recorded explicit viewport facts and
+  manual visual QC of its three screenshots under Day 19 below (headless
+  captures, not a live headed session).
 - Steady-state live end-to-end action RTT in the browser: not measured; the
   production-wired `HoleRefiner` benchmark is the latency evidence.
 
@@ -1425,13 +1557,23 @@ $ git check-ignore -v models/checkpoints/dit_hm3d_cd.pt backend/uploads/distill_
 
 Checkpoint handoff remains open: the official checkpoint stays local and
 gitignored and is not committed; scratch probe outputs remain under gitignored
-`backend/uploads/distill_test/`. Browser acceptance for the Day 18/19 probe
-was automated-only (headless Chrome 159) and did not record a viewport; the
-selected-path viewport capture and manual visual QC were completed in the Day 19
-frontend acceptance (PR #69, merged `4855892`; explicit 1280×720, 1280×900 and
-1280×1080 viewports, paired student config, 0 console/page/network errors,
-0.0 px layout shift, shown `4 steps · <ms> ms` detail matching frame metadata,
-manual visual QC of the three captures).
+`backend/uploads/distill_test/`. Browser acceptance for the Day 18 capture was
+automated-only (headless Chrome 159) and did not record a viewport. The Day 19
+frontend acceptance (PR #69, merged `4855892`; gitignored scratch JSON
+`omk_day19_browser_acceptance.json`) did record explicit `1280x720`,
+`1280x900`, and `1280x1080` viewports, headless Chrome 159, paired metadata
+`num_inference_steps=4`, `sampler=consistency`, `seed=42`, zero console
+errors/warnings, zero page errors, zero request failures, zero HTTP errors,
+zero blockers, `0.0 px` layout shift, label inside the stage frame/viewport
+without clipping or overlap, pending then `Generated region · 48% of view` with
+detail `generated (DiT hole refinement; unobserved regions synthesized, not
+ground truth) · 4 steps · 156.602/260.895/374.444 ms` matching each viewport's
+frame metadata, and three screenshots (`omk_day19_1280x720.png`,
+`omk_day19_1280x900.png`, `omk_day19_1280x1080.png`) at the requested pixel
+dimensions. That acceptance used headless Chrome 159 captures; manual visual QC
+was performed on all three screenshots: notice text is legible, the expanded
+detail wraps cleanly without clipping or overlap, and no visual regression was
+observed. This was not a live headed interactive session.
 
 ### Post-merge PR #68 re-verification (RTX 4060, `e549b33`)
 
@@ -1702,12 +1844,11 @@ checkpoint identity (file/step/SHA256 where applicable), config pairing, and
 commands; explicit provenance notes were added to the Day 18 selection-screen,
 production-style quality, history-noise, and production-wired latency sections.
 Tracked docs contain no internal team-folder or external file-hosting links
-and no personal/absolute paths; Day 17's 8-step selection appears only as an
-explicitly superseded historical note and the stale `32 passed` count appears
-only in the review-fix explanation. Schedule
-convention is resolved in `6150302` by the aligned-grid retrain
-(`--n-timesteps 3`, schedule `[999, 666, 333, 0]`, official student SHA
-`bd32c7d6...053c`).
+and no personal/absolute paths; Day 17's interim 8-step choice appears only as
+an explicitly superseded historical note and no obsolete Day 17 pytest count or
+distillation-default blocker language remains. Schedule convention is resolved
+in `6150302` by the aligned-grid retrain (`--n-timesteps 3`, schedule
+`[999, 666, 333, 0]`, official student SHA `bd32c7d6...053c`).
 
 ### 4060 selected-path browser matrix (clean `origin/main` `4855892`)
 
@@ -1964,13 +2105,16 @@ stage/rail overlap; canvas visible. Captures remain local/gitignored under
 This smoke used the CPU smoke checkpoint at 8 steps (`ddim`) with the explicit
 V2 Small CPU depth fallback; it is not evidence for the official consistency
 student, `steps=4`, `sampler=consistency`, DA3 CUDA, or 4060 performance. The
-selected-path real-browser acceptance on the merged tree was completed in
-PR #69 (merged `4855892`) on the RTX 4060 at explicit 1280x720, 1280x900 and
-1280x1080 viewports with paired student config (`steps=4`,
-`sampler=consistency`, noise `0.0`), 0 console/page/network errors, 0.0 px
-layout shift, shown `4 steps · <ms> ms` detail matching frame metadata, and
-manual visual QC of the three captures; the fresh Day 20 4060 matrix above
-covers five approved images across the same three viewports.
+selected-path real-browser acceptance recorded for the Day 19 frontend
+acceptance (PR #69, merged `4855892`) used headless Chrome 159 at explicit
+`1280x720`, `1280x900`, and `1280x1080` viewports with paired student config
+(`steps=4`, `sampler=consistency`, noise `0.0`), 0 console/page/network
+errors/warnings/blockers, 0.0 px layout shift, shown `4 steps · <ms> ms` detail
+matching frame metadata, and manual visual QC of the three screenshots (notice
+text legible, expanded detail wraps cleanly without clipping or overlap, no
+visual regression); the fresh Day 20 4060 matrix above covers five approved
+images across the same three viewports and was automated-only with no manual
+visual QC.
 
 ### Final measured vs not-measured list
 
@@ -2008,11 +2152,15 @@ Measured:
 - 3-step consistency was officially evaluated and is not selected; schedule
   convention resolved in `6150302` by aligned-grid retrain; mis-pairing guard
   merged in PR #68.
-- Browser evidence: PR #69 (merged `4855892`) accepted the selected path with
-  manual visual QC of three headless captures at 1280x720, 1280x900 and
-  1280x1080; the fresh Day 20 15-run matrix on five approved images across the
-  same viewports was automated-only (headless Chrome 159), no manual visual
-  inspection; the Day 18 automated capture viewport was not recorded.
+- Browser evidence: Day 19/PR #69 acceptance (merged `4855892`) recorded
+  explicit `1280x720`, `1280x900`, and `1280x1080` viewports on headless Chrome
+  159 with automated checks (0 console/page/network errors/warnings/blockers,
+  0.0 px layout shift, label detail matching frame metadata) and manual visual
+  QC of the three screenshots (notice text legible, expanded detail wraps
+  cleanly without clipping or overlap, no visual regression). The fresh Day 20
+  15-run matrix on five approved images across the same viewports was
+  automated-only (headless Chrome 159), with no manual visual QC; the Day 18
+  automated capture viewport was not recorded and had no manual visual QC.
 
 Not measured / rejected:
 
@@ -2037,3 +2185,105 @@ Not measured / rejected:
 - Checkpoint handoff/distribution remains open: `dit_hm3d_cd.pt` stays local
   and gitignored, never committed; the tracked training script plus recorded
   SHA256/metadata is the reproduce path.
+
+## Day 21 - 2026-12-30 - Final data and evidence audit
+
+### Audit result
+
+- Audited the Day 15-20 numbers, commands, checkpoint identities (file/step/SHA
+  where recorded), host/date context, and not-measured lists. The authoritative
+  selected path is the aligned-grid 4-step consistency student at the top of
+  this file; 3-step is evaluated and not selected; the 8-step DDIM teacher is
+  the fallback; the archived mismatched n4 checkpoint is not selected.
+- Corrected the browser QC wording in the Day 18/19/20 entries: the Day 19
+  frontend acceptance (PR #69, merged `4855892`) used headless Chrome 159 with
+  explicit viewport facts (`1280x720`, `1280x900`, `1280x1080`) from gitignored
+  scratch JSON `omk_day19_browser_acceptance.json` plus manual visual QC of the
+  three screenshots; it was not a live headed session. The Day 18 capture
+  viewport was not recorded and had no manual visual QC; the Day 20 15-run
+  matrix was automated-only with no manual visual QC.
+- Removed stale Day 17 interim-selection, obsolete pytest-count, and
+  distillation-default blocker wording; the Day 17 interim 8-step path is
+  explicitly marked superseded.
+- Added missing provenance: teacher SHA256 cross-references on Day 15/16, depth
+  re-test commands/artifacts and the strict-script `KEEP_V2` vs team
+  `DA3METRIC-LARGE` decision note, history-noise commands/log names, live
+  WebRTC command, and scratch selection-screen checkpoint provenance.
+- Consistency evidence is complete and matches the recorded raw logs/JSON:
+  official student `21.8195 / 0.768787` full and `16.3473 / 0.337820` hole vs
+  teacher `19.2619 / 0.695431`, `13.8064 / 0.220720`; production-style
+  `11.9645 / 0.458313`, `8.9542 / -0.058434` vs teacher `10.0963 / 0.448467`,
+  `7.0860 / -0.079321`; negative hole SSIM for all paths and no real-hole GT;
+  3-step `21.6876 / 0.758805`, `16.2450 / 0.334647` held-out and
+  `12.4054 / 0.412763`, `9.3952 / -0.157345` production-style, not selected;
+  production-wired latency `36.85 / 101.68 / 114.76 ms` vs
+  `58.28 / 120.70 / 132.78 ms` (~1.15-1.4x across runs, not 2x); rollout
+  `0.478557 / 0.086535`, `0.618420 / 0.156827` vs `1.845455 / 1.860918`,
+  `2.288544 / 2.958550` with the H=100 mixed caveat; `history_noise_std=0.0`
+  kept over `0.05`; schedule convention resolved in `6150302`.
+- Cross-doc audit (mismatches reported to owners, not edited here):
+  `docs/models/DIT.md` and `frontend/README.md` match the accepted PR #69
+  record: they describe manual visual QC of the three screenshots (headless
+  captures, not a live headed session). `README.md` remains Week 2-oriented for
+  depth defaults (V2 Small/CPU), old test counts, and performance/summary rows,
+  with only a brief Week 3 consistency note. `docs/week3/REPORT.md` was not
+  present at audit.
+- Day 20 frontend handoff check: `origin/Omkarnadh` at `a805bf8` is already an
+  ancestor of `origin/main` `3bd4a2f` (PR #73 merged); Omkarnadh's commits
+  `8d458d9` and `a805bf8` changed only `frontend/README.md` (no frontend source
+  files changed, so frontend tests/build/tsc and a fresh browser run were not
+  required by the docs-only handoff path). `git diff --check` was clean.
+  `frontend/README.md` records the accepted PR #69 manual visual QC, consistent
+  with this audit; the root `README.md` Week 2-oriented mismatch was reported to
+  its owner and Vinesh rather than edited here.
+- `docs/dataset/HM3D_STATS.md` reviewed: it already states `val` is the
+  held-out scene subset of the recorded 10 minival scenes and official HM3D
+  `val` was not downloaded; no factual correction was needed and no diff was
+  made. `dataset/metadata/hm3d_split.json` is unchanged (`git diff` empty).
+- No forbidden artifacts are tracked; only this documentation file is modified.
+
+### Verification (local Windows audit host, 2026-12-30)
+
+```text
+$ python --version
+Python 3.11.9
+
+$ ruff --version
+ruff 0.17.7
+
+$ python -m pytest dataset/tests -q
+........................................................................ [ 92%]
+......                                                                   [100%]
+78 passed in 2.42s
+
+$ ruff check dataset scripts
+All checks passed!
+
+$ python -m dataset.validate --manifest dataset/raw/hm3d/manifest.json --root dataset/raw/hm3d
+OK: 30 episode(s), 1800 frame(s), manifest dataset\raw\hm3d\manifest.json, root dataset\raw\hm3d
+
+$ python -m dataset.validate --manifest dataset/manifest.json --root dataset/raw
+OK: 2 episode(s), 120 frame(s), manifest dataset\manifest.json, root dataset\raw
+
+$ git ls-files dataset/raw/hm3d dataset/processed/latents models/checkpoints backend/uploads weights docs/team
+(empty)
+
+$ git status --short
+ M docs/week3/EVALUATION.md
+```
+
+Day 20 frontend docs-only handoff:
+
+```text
+$ git merge-base --is-ancestor origin/Omkarnadh HEAD
+ancestor_exit=0
+
+$ git diff --name-status 9962b00..origin/Omkarnadh -- frontend ':!frontend/README.md'
+(empty; only docs changed)
+
+$ git diff --check
+diff_check_exit=0
+
+$ git diff -- docs/dataset/HM3D_STATS.md dataset/metadata/hm3d_split.json
+(empty; unchanged)
+```
