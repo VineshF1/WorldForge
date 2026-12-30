@@ -277,7 +277,7 @@ The selected runtime settings are `sampler=consistency` and
 `history_noise_std=0.0`. The checkpoint is local and gitignored; its handoff
 and distribution remain subject to the team's decision.
 
-The 3-step consistency student was evaluated but not selected. 2-4-step DDIM
+The 3-step consistency student was evaluated but not selected. 4/3/2-step DDIM
 and 1-2-step consistency were rejected by the quality gate. The measured
 production-wired RTX 4060 benchmark used 12 warm rounds per configuration on
 the same uploaded scene:
@@ -301,8 +301,14 @@ V2 Small's sign correction is applied before depth normalization.
 
 ### Browser evidence
 
-The records below describe separate runs. The selected-path acceptance used a
-live backend; the Day 20 visible Chrome layout-only session did not.
+The records below describe separate runs. The completed selected-path baseline
+was the Day 19 acceptance in PR #69 (merged `4855892`), run on the RTX 4060 at
+explicit 1280x720, 1280x900, and 1280x1080 viewports with the paired 4-step
+consistency student (`sampler=consistency`, history noise `0.0`). It recorded
+zero console, page, and network errors, `0.0 px` layout shift, and `4 steps ·
+<ms> ms` detail matching frame metadata, and included manual visual QC of its
+three captures. The Day 20 matrix below used a live backend; the Day 20 visible
+Chrome layout-only session did not.
 
 #### Selected path: RTX 4060 automated browser matrix
 
@@ -329,17 +335,22 @@ sampler text.
 All runs recorded zero console errors or warnings, page errors, failed
 requests, or HTTP errors. Automated layout checks found no horizontal overflow,
 clipping, overlap, or layout shift. The evidence consists of 15 PNG screenshots
-at the requested viewport dimensions. This acceptance was automated-only:
-DOM/layout assertions, browser-event capture, metadata/label checks, and
-screenshots; no manual visual inspection of rendered pixels was performed.
-The full evidence is in [`docs/week3/EVALUATION.md`](../docs/week3/EVALUATION.md).
+at the requested viewport dimensions. The matrix ran on clean `origin/main`
+`4855892`. This matrix was automated-only: DOM/layout assertions, browser-event
+capture, metadata/label checks, and screenshots; no manual visual inspection
+of rendered pixels was performed for this matrix (manual visual QC covers only
+the three PR #69 baseline captures). The full evidence is in
+[`docs/week3/EVALUATION.md`](../docs/week3/EVALUATION.md).
 
-#### Day 20: visible Chrome layout-only acceptance
+#### Day 20: visible Chrome layout-only check
 
-This was a separate manual visual inspection in visible Chrome 159 with the
-backend disconnected. It checked layout only; it did not exercise the live
-generated-region label, inference steps, or refinement duration. The selected
-live path was deferred at Vinesh's direction.
+This was a separate manual layout inspection in visible Chrome 159 with the
+backend disconnected. It checked offline page layout only; it did not exercise
+the live generated-region label, inference steps, or refinement duration, and
+it is not selected-path evidence. Manual visual QC of the generated output
+covers only the three PR #69 baseline captures. The selected live path was not
+run in this session (deferred at Vinesh's direction); selected-path evidence is
+the PR #69 baseline and the Day 20 15-run matrix above.
 
 | CSS viewport | Document scroll W x H | Stage W x H |
 |---|---:|---:|
