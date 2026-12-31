@@ -34,6 +34,9 @@ backend/uploads/
 *.mp4
 *.log
 
+# Rust build output
+rust/renderer/target/
+
 # Secrets
 .env
 .env.*

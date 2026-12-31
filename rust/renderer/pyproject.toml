@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[project]
+name = "worldforge-renderer"
+version = "0.1.0"
+description = "Optional native renderer for WorldForge scene geometry and hole masks"
+requires-python = ">=3.11"
+
+[tool.maturin]
+bindings = "pyo3"
+module-name = "worldforge_renderer"
+features = ["pyo3/extension-module"]
