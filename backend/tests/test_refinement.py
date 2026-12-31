@@ -1329,10 +1329,10 @@ def test_new_scene_clears_refinement_state(monkeypatch):
 
 def test_headless_adapter_seam_enforces_pairing_and_observed_only():
     """Verify the backend HoleRefiner <-> models.dit.headless seam."""
+    pytest.importorskip("torch")
     from models.dit.headless import OBSERVED_ONLY_LABEL, HeadlessRefinementAdapter
     from models.dit.model import ActionConditionedDiT, DiTConfig
 
-    pytest.importorskip("torch")
     model = ActionConditionedDiT(
         DiTConfig(hidden_dim=32, depth=1, num_heads=4, mlp_ratio=2.0, context_frames=4)
     ).eval()
