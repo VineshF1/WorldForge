@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import './App.css'
+import ComparisonStage from './components/ComparisonStage'
 import VideoStage from './components/VideoStage'
 import StageErrorBoundary from './components/StageErrorBoundary'
 import { actionLabel, useKeyboardActions } from './hooks/useKeyboardActions'
@@ -225,17 +226,21 @@ function App() {
 
       <div className="layout">
         <StageErrorBoundary>
-          <VideoStage
-            stream={stream}
-            connectionStatus={connectionStatus}
-            latency={avgLatency ?? latency}
-            error={error}
-            currentAction={lastAction}
-            connect={connect}
-            disconnect={disconnect}
-            onReset={handleReset}
-            sceneId={scene?.scene_id ?? null}
-            frameMetadata={frameMetadata}
+          <ComparisonStage
+            imaginedWorld={
+              <VideoStage
+                stream={stream}
+                connectionStatus={connectionStatus}
+                latency={avgLatency ?? latency}
+                error={error}
+                currentAction={lastAction}
+                connect={connect}
+                disconnect={disconnect}
+                onReset={handleReset}
+                sceneId={scene?.scene_id ?? null}
+                frameMetadata={frameMetadata}
+              />
+            }
           />
         </StageErrorBoundary>
 
