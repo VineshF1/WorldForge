@@ -58,6 +58,7 @@ describe('parseFrameMetadata', () => {
         latent_fraction: 0.3,
         detail: null,
       },
+      elapsed_ms: 12.5,
       num_inference_steps: 4,
       refine_ms: 1649.5,
     })
@@ -66,6 +67,7 @@ describe('parseFrameMetadata', () => {
   it('accepts legacy frame messages without refinement telemetry', () => {
     const legacyMessage = {
       ...baseMessage,
+      elapsed_ms: undefined,
       num_inference_steps: undefined,
       refine_ms: undefined,
     }
@@ -73,9 +75,71 @@ describe('parseFrameMetadata', () => {
     const parsed = parseFrameMetadata(JSON.stringify(legacyMessage))
 
     expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('elapsed_ms')
     expect(parsed).not.toHaveProperty('num_inference_steps')
     expect(parsed).not.toHaveProperty('refine_ms')
     expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
+
+  it.each([
+    { name: 'a valid duration', value: 12.5, expected: 12.5 },
+    { name: 'zero', value: 0, expected: 0 },
+  ])('parses $name elapsed_ms', ({ value, expected }) => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({ ...baseMessage, elapsed_ms: value }),
+    )
+
+    expect(parsed?.elapsed_ms).toBe(expected)
+  })
+
+  it('preserves null elapsed_ms', () => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({ ...baseMessage, elapsed_ms: null }),
+    )
+
+    expect(parsed?.elapsed_ms).toBeNull()
+  })
+
+  it.each([
+    { name: 'missing', message: { elapsed_ms: undefined } },
+    { name: 'negative', message: { elapsed_ms: -0.1 } },
+    { name: 'string', message: { elapsed_ms: '12.5' } },
+  ])('omits $name elapsed_ms safely', ({ message }) => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({ ...baseMessage, ...message }),
+    )
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('elapsed_ms')
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
+
+  it('omits non-finite elapsed_ms without rejecting frame metadata', () => {
+    const nonFiniteMessage = JSON.stringify(baseMessage)
+      .replace('"elapsed_ms":12.5', '"elapsed_ms":1e999')
+
+    const parsed = parseFrameMetadata(nonFiniteMessage)
+
+    expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('elapsed_ms')
+    expect(parsed?.generated.label).toBe(baseMessage.generated.label)
+  })
+
+  it('accepts elapsed_ms as the only valid optional telemetry field', () => {
+    const parsed = parseFrameMetadata(
+      JSON.stringify({
+        ...baseMessage,
+        elapsed_ms: 42,
+        num_inference_steps: undefined,
+        refine_ms: undefined,
+        sampler: undefined,
+      }),
+    )
+
+    expect(parsed?.elapsed_ms).toBe(42)
+    expect(parsed).not.toHaveProperty('num_inference_steps')
+    expect(parsed).not.toHaveProperty('refine_ms')
+    expect(parsed).not.toHaveProperty('sampler')
   })
 
   it.each(['ddim', 'consistency'] as const)(
@@ -206,12 +270,14 @@ describe('parseFrameMetadata', () => {
 
   it('omits non-finite JSON numbers without rejecting generated metadata', () => {
     const nonFiniteMessage = JSON.stringify(baseMessage)
+      .replace('"elapsed_ms":12.5', '"elapsed_ms":1e999')
       .replace('"num_inference_steps":4', '"num_inference_steps":1e999')
       .replace('"refine_ms":1649.5', '"refine_ms":1e999')
 
     const parsed = parseFrameMetadata(nonFiniteMessage)
 
     expect(parsed).not.toBeNull()
+    expect(parsed).not.toHaveProperty('elapsed_ms')
     expect(parsed).not.toHaveProperty('num_inference_steps')
     expect(parsed).not.toHaveProperty('refine_ms')
     expect(parsed?.generated.label).toBe(baseMessage.generated.label)

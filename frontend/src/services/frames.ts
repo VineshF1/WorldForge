@@ -11,6 +11,7 @@ export interface FrameMetadata {
   frame_index: number
   action: string
   generated: GeneratedRegionMetadata
+  elapsed_ms?: number | null
   num_inference_steps?: number
   refine_ms?: number | null
   sampler?: 'ddim' | 'consistency'
@@ -77,6 +78,17 @@ export function parseFrameMetadata(data: unknown): FrameMetadata | null {
           : 0,
       detail: typeof generated.detail === 'string' ? generated.detail : null,
     },
+  }
+
+  const elapsedMs = message.elapsed_ms
+  if (elapsedMs === null) {
+    parsed.elapsed_ms = null
+  } else if (
+    typeof elapsedMs === 'number' &&
+    Number.isFinite(elapsedMs) &&
+    elapsedMs >= 0
+  ) {
+    parsed.elapsed_ms = elapsedMs
   }
 
   // Refinement telemetry and sampler are best-effort: malformed optional

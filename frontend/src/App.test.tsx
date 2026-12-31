@@ -123,6 +123,21 @@ describe('WorldForge Dashboard', () => {
     ).toBeInTheDocument()
   })
 
+  it('renders the observed and imagined comparison panes', () => {
+    render(<App />)
+
+    expect(
+      screen.getByRole('heading', { name: 'Ground Truth' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Observed geometry / reconstruction'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Imagined World' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Observed fixture unavailable')).toBeInTheDocument()
+  })
+
   it('renders the simulation canvas placeholder', () => {
     render(<App />)
 
