@@ -5,6 +5,7 @@ httpx
 aiortc
 av
 numpy
+gymnasium
 pillow
 python-multipart
 pytest
