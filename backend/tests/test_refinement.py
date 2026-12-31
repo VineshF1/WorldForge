@@ -1375,3 +1375,61 @@ def test_headless_adapter_seam_enforces_pairing_and_observed_only():
     assert obs_res.metadata["generated"]["label"] == OBSERVED_ONLY_LABEL
     assert obs_res.metadata["generated"]["reason"] == "observed_only"
 
+
+def test_scene_track_30fps_coalesces_newer_poses_without_blocking():
+    """Verify 30 FPS geometry cadence stays non-blocking and never applies stale poses."""
+    _, _, base_refiner = _tiny_refiner()
+    first_started = threading.Event()
+    first_release = threading.Event()
+    calls: list[str] = []
+    orig_refine = base_refiner.refine
+
+    def gated_refine(rendered_rgb, action, *, pixel_mask=None):
+        calls.append(action)
+        if len(calls) == 1:
+            first_started.set()
+            assert first_release.wait(timeout=15.0)
+        return orig_refine(rendered_rgb, action, pixel_mask=pixel_mask)
+
+    base_refiner.refine = gated_refine  # type: ignore[method-assign]
+    geometry = _plane_geometry()
+    queue = ActionQueue()
+    track = SceneVideoTrack(
+        geometry, queue, width=64, height=64, fps=30, refiner=base_refiner
+    )
+
+    try:
+        queue.submit("TURN_LEFT", 1)
+        t0 = time.perf_counter()
+        asyncio.run(track.recv())
+        assert time.perf_counter() - t0 < 1.0
+        assert first_started.wait(timeout=15.0)
+        assert track.last_metadata["generated"]["reason"] == "refining"
+        assert track.last_metadata["generated"]["label"] == PENDING_LABEL
+
+        # Move through two newer poses while first worker is blocked.
+        queue.submit("MOVE_FORWARD", 2)
+        asyncio.run(track.recv())
+        queue.submit("TURN_LEFT", 3)
+        asyncio.run(track.recv())
+        assert track.camera_pose.yaw_degrees == pytest.approx(60.0)
+        assert track.last_metadata["action"] == "TURN_LEFT"
+        assert track.last_metadata["generated"]["reason"] == "refining"
+
+        first_release.set()
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            asyncio.run(track.recv())
+            if track.last_metadata["generated"]["reason"] == "refined":
+                break
+            time.sleep(0.02)
+
+        assert len(calls) == 2
+        assert track.last_metadata["action"] == "TURN_LEFT"
+        assert track.last_metadata["generated"]["reason"] == "refined"
+        assert track.last_metadata["generated"]["filled"] is True
+    finally:
+        first_release.set()
+        track.stop()
+
+
