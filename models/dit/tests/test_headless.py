@@ -14,6 +14,7 @@ from PIL import Image
 import backend.app.refinement as refinement_module
 from backend.app.refinement import (
     MODEL_UNAVAILABLE_LABEL,
+    HoleRefiner,
     RefinementPairingError,
 )
 from models.dit.headless import (
@@ -337,6 +338,39 @@ def test_fixed_seed_sequence_determinism_and_parameter_use(
     )
     ddim_adapter.refine(seq[0][0], "TURN_LEFT")
     assert len(recorded_timesteps) == 8
+
+
+def test_injected_refiner_config_and_metadata_are_authoritative() -> None:
+    """An injected refiner's config drives adapter.config and refine metadata."""
+    torch.manual_seed(0)
+    model = ActionConditionedDiT(
+        DiTConfig(hidden_dim=32, depth=1, num_heads=4, mlp_ratio=2.0, context_frames=4)
+    ).eval()
+    model.refinement_sampler = "consistency"
+    model.consistency_sigma_data = 0.7
+    refiner = HoleRefiner(
+        model=model,
+        vae=_FakeSDVAE(),
+        num_inference_steps=4,
+        history_noise_std=0.3,
+        sampler="auto",
+        seed=7,
+    )
+
+    adapter = HeadlessRefinementAdapter(refiner=refiner, seed=11)
+    config = adapter.config
+    assert config.num_inference_steps == 4
+    assert config.history_noise_std == pytest.approx(0.3)
+    assert config.sampler == "auto"
+    assert config.seed == 11
+    assert config.refine is True
+
+    result = adapter.refine(_synthetic_frame_with_right_hole(), "TURN_LEFT")
+    assert result.metadata["num_inference_steps"] == 4
+    assert result.metadata["sampler"] == "consistency"
+    assert result.metadata["history_noise_std"] == pytest.approx(0.3)
+    assert result.metadata["seed"] == 11
+    assert refiner.seed == 11
 
 
 def test_observed_only_mode_and_missing_checkpoint_fallback(

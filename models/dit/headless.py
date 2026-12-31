@@ -127,7 +127,12 @@ class HeadlessRefinementConfig:
 
 
 class HeadlessRefinementAdapter:
-    """Thin model-side headless refinement adapter compatible with ``WorldForgeEnv``."""
+    """Thin model-side headless refinement adapter compatible with ``WorldForgeEnv``.
+
+    When ``refiner`` is supplied, its runtime configuration is authoritative so
+    ``config`` and returned metadata match the active refiner. The adapter owns
+    the episode seed and writes it to the refiner on init, reset, and each refine.
+    """
 
     def __init__(
         self,
@@ -145,25 +150,51 @@ class HeadlessRefinementAdapter:
     ) -> None:
         if not isinstance(refine, bool):
             raise TypeError(f"refine must be a bool, got {type(refine).__name__}")
-        steps = _validate_steps(num_inference_steps)
-        noise_std = validate_history_noise_std(history_noise_std)
         validated_seed = _validate_seed(seed)
-        if not isinstance(sampler, str) or sampler not in REFINEMENT_SAMPLER_MODES:
-            raise ValueError(
-                f"sampler must be one of {REFINEMENT_SAMPLER_MODES}, got {sampler!r}"
-            )
         if (model is None) != (vae is None):
             raise ValueError("model and vae must be provided together")
-        if refine and sampler != "auto":
-            _validate_sampler_step_pairing(sampler, steps)
 
-        self.checkpoint_path = (
-            Path(checkpoint_path) if checkpoint_path is not None else None
+        active_refiner = refiner if refine and refiner is not None else None
+        steps = _validate_steps(
+            active_refiner.num_inference_steps
+            if active_refiner is not None
+            else num_inference_steps
         )
-        self.device = device
+        noise_std = validate_history_noise_std(
+            active_refiner.history_noise_std
+            if active_refiner is not None
+            else history_noise_std
+        )
+        resolved_sampler = (
+            active_refiner.sampler if active_refiner is not None else sampler
+        )
+        if (
+            not isinstance(resolved_sampler, str)
+            or resolved_sampler not in REFINEMENT_SAMPLER_MODES
+        ):
+            raise ValueError(
+                f"sampler must be one of {REFINEMENT_SAMPLER_MODES}, "
+                f"got {resolved_sampler!r}"
+            )
+        if refine and resolved_sampler != "auto":
+            _validate_sampler_step_pairing(resolved_sampler, steps)
+        source_checkpoint = (
+            active_refiner.checkpoint_path
+            if active_refiner is not None
+            else checkpoint_path
+        )
+        resolved_checkpoint = (
+            Path(source_checkpoint) if source_checkpoint is not None else None
+        )
+        resolved_device = (
+            active_refiner.device if active_refiner is not None else device
+        )
+
+        self.checkpoint_path = resolved_checkpoint
+        self.device = resolved_device
         self.num_inference_steps = steps
         self.history_noise_std = noise_std
-        self.sampler = sampler
+        self.sampler = resolved_sampler
         self._seed = validated_seed
         self.refine_enabled = refine
 
@@ -176,10 +207,10 @@ class HeadlessRefinementAdapter:
         else:
             self._refiner = HoleRefiner(
                 checkpoint_path=self.checkpoint_path,
-                device=device,
+                device=resolved_device,
                 num_inference_steps=steps,
                 history_noise_std=noise_std,
-                sampler=sampler,
+                sampler=resolved_sampler,
                 seed=validated_seed,
                 model=model,
                 vae=vae,
@@ -198,12 +229,25 @@ class HeadlessRefinementAdapter:
 
     @property
     def config(self) -> HeadlessRefinementConfig:
+        refiner = self._refiner if self.refine_enabled else None
         return HeadlessRefinementConfig(
-            checkpoint_path=self.checkpoint_path,
-            device=self.device,
-            num_inference_steps=self.num_inference_steps,
-            history_noise_std=self.history_noise_std,
-            sampler=self.sampler,
+            checkpoint_path=(
+                refiner.checkpoint_path
+                if refiner is not None
+                else self.checkpoint_path
+            ),
+            device=refiner.device if refiner is not None else self.device,
+            num_inference_steps=(
+                refiner.num_inference_steps
+                if refiner is not None
+                else self.num_inference_steps
+            ),
+            history_noise_std=(
+                refiner.history_noise_std
+                if refiner is not None
+                else self.history_noise_std
+            ),
+            sampler=refiner.sampler if refiner is not None else self.sampler,
             seed=self._seed,
             refine=self.refine_enabled,
         )
@@ -312,7 +356,7 @@ class HeadlessRefinementAdapter:
             rendered_rgb, action_name, pixel_mask=pixel_mask
         )
         metadata = dict(result.metadata)
-        metadata["history_noise_std"] = self.history_noise_std
+        metadata["history_noise_std"] = self._refiner.history_noise_std
         metadata["refine"] = True
         return RefinedFrame(
             frame=result.frame,
