@@ -1325,3 +1325,111 @@ def test_new_scene_clears_refinement_state(monkeypatch):
     assert track_b._refiner is not track_a._refiner
     track_a.stop()
     track_b.stop()
+
+
+def test_headless_adapter_seam_enforces_pairing_and_observed_only():
+    """Verify the backend HoleRefiner <-> models.dit.headless seam."""
+    pytest.importorskip("torch")
+    from models.dit.headless import OBSERVED_ONLY_LABEL, HeadlessRefinementAdapter
+    from models.dit.model import ActionConditionedDiT, DiTConfig
+
+    model = ActionConditionedDiT(
+        DiTConfig(hidden_dim=32, depth=1, num_heads=4, mlp_ratio=2.0, context_frames=4)
+    ).eval()
+    model.refinement_sampler = "consistency"
+    model.consistency_sigma_data = 0.7
+    fake_vae = _FakeVAE()
+    frame = _frame_with_right_hole()
+
+    # Paired consistency student runs cleanly through HoleRefiner.
+    paired = HeadlessRefinementAdapter(
+        model=model,
+        vae=fake_vae,
+        num_inference_steps=4,
+        history_noise_std=0.0,
+        sampler="auto",
+        seed=42,
+    )
+    res = paired.refine(frame, "TURN_LEFT")
+    assert res.metadata["sampler"] == "consistency"
+    assert res.metadata["num_inference_steps"] == 4
+    assert res.metadata["generated"]["filled"] is True
+    assert np.array_equal(res.frame[~res.pixel_hole_mask], frame[~res.pixel_hole_mask])
+
+    # Mis-paired student+8 raises RefinementPairingError through HoleRefiner.
+    mispaired = HeadlessRefinementAdapter(
+        model=model,
+        vae=fake_vae,
+        num_inference_steps=8,
+        sampler="auto",
+        seed=42,
+    )
+    with pytest.raises(refinement_module.RefinementPairingError, match="num_inference_steps=4"):
+        mispaired.preload()
+
+    # Observed-only never loads/calls HoleRefiner or DiT.
+    obs_only = HeadlessRefinementAdapter(refine=False, seed=42)
+    obs_res = obs_only.refine(frame, "TURN_LEFT")
+    assert np.array_equal(obs_res.frame, frame)
+    assert not obs_res.generated_mask.any()
+    assert obs_res.metadata["generated"]["label"] == OBSERVED_ONLY_LABEL
+    assert obs_res.metadata["generated"]["reason"] == "observed_only"
+
+
+def test_scene_track_30fps_coalesces_newer_poses_without_blocking():
+    """Verify 30 FPS geometry cadence stays non-blocking and never applies stale poses."""
+    _, _, base_refiner = _tiny_refiner()
+    first_started = threading.Event()
+    first_release = threading.Event()
+    calls: list[str] = []
+    orig_refine = base_refiner.refine
+
+    def gated_refine(rendered_rgb, action, *, pixel_mask=None):
+        calls.append(action)
+        if len(calls) == 1:
+            first_started.set()
+            assert first_release.wait(timeout=15.0)
+        return orig_refine(rendered_rgb, action, pixel_mask=pixel_mask)
+
+    base_refiner.refine = gated_refine  # type: ignore[method-assign]
+    geometry = _plane_geometry()
+    queue = ActionQueue()
+    track = SceneVideoTrack(
+        geometry, queue, width=64, height=64, fps=30, refiner=base_refiner
+    )
+
+    try:
+        queue.submit("TURN_LEFT", 1)
+        t0 = time.perf_counter()
+        asyncio.run(track.recv())
+        assert time.perf_counter() - t0 < 1.0
+        assert first_started.wait(timeout=15.0)
+        assert track.last_metadata["generated"]["reason"] == "refining"
+        assert track.last_metadata["generated"]["label"] == PENDING_LABEL
+
+        # Move through two newer poses while first worker is blocked.
+        queue.submit("MOVE_FORWARD", 2)
+        asyncio.run(track.recv())
+        queue.submit("TURN_LEFT", 3)
+        asyncio.run(track.recv())
+        assert track.camera_pose.yaw_degrees == pytest.approx(60.0)
+        assert track.last_metadata["action"] == "TURN_LEFT"
+        assert track.last_metadata["generated"]["reason"] == "refining"
+
+        first_release.set()
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            asyncio.run(track.recv())
+            if track.last_metadata["generated"]["reason"] == "refined":
+                break
+            time.sleep(0.02)
+
+        assert len(calls) == 2
+        assert track.last_metadata["action"] == "TURN_LEFT"
+        assert track.last_metadata["generated"]["reason"] == "refined"
+        assert track.last_metadata["generated"]["filled"] is True
+    finally:
+        first_release.set()
+        track.stop()
+
+
