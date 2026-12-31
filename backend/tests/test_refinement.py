@@ -1325,3 +1325,53 @@ def test_new_scene_clears_refinement_state(monkeypatch):
     assert track_b._refiner is not track_a._refiner
     track_a.stop()
     track_b.stop()
+
+
+def test_headless_adapter_seam_enforces_pairing_and_observed_only():
+    """Verify the backend HoleRefiner <-> models.dit.headless seam."""
+    from models.dit.headless import OBSERVED_ONLY_LABEL, HeadlessRefinementAdapter
+    from models.dit.model import ActionConditionedDiT, DiTConfig
+
+    pytest.importorskip("torch")
+    model = ActionConditionedDiT(
+        DiTConfig(hidden_dim=32, depth=1, num_heads=4, mlp_ratio=2.0, context_frames=4)
+    ).eval()
+    model.refinement_sampler = "consistency"
+    model.consistency_sigma_data = 0.7
+    fake_vae = _FakeVAE()
+    frame = _frame_with_right_hole()
+
+    # Paired consistency student runs cleanly through HoleRefiner.
+    paired = HeadlessRefinementAdapter(
+        model=model,
+        vae=fake_vae,
+        num_inference_steps=4,
+        history_noise_std=0.0,
+        sampler="auto",
+        seed=42,
+    )
+    res = paired.refine(frame, "TURN_LEFT")
+    assert res.metadata["sampler"] == "consistency"
+    assert res.metadata["num_inference_steps"] == 4
+    assert res.metadata["generated"]["filled"] is True
+    assert np.array_equal(res.frame[~res.pixel_hole_mask], frame[~res.pixel_hole_mask])
+
+    # Mis-paired student+8 raises RefinementPairingError through HoleRefiner.
+    mispaired = HeadlessRefinementAdapter(
+        model=model,
+        vae=fake_vae,
+        num_inference_steps=8,
+        sampler="auto",
+        seed=42,
+    )
+    with pytest.raises(refinement_module.RefinementPairingError, match="num_inference_steps=4"):
+        mispaired.preload()
+
+    # Observed-only never loads/calls HoleRefiner or DiT.
+    obs_only = HeadlessRefinementAdapter(refine=False, seed=42)
+    obs_res = obs_only.refine(frame, "TURN_LEFT")
+    assert np.array_equal(obs_res.frame, frame)
+    assert not obs_res.generated_mask.any()
+    assert obs_res.metadata["generated"]["label"] == OBSERVED_ONLY_LABEL
+    assert obs_res.metadata["generated"]["reason"] == "observed_only"
+
