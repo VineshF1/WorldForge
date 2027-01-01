@@ -609,10 +609,77 @@ def test_refiner_metadata_reports_configured_sampler_when_unfilled():
         == "consistency"
     )
     assert (
-        HoleRefiner()
+        HoleRefiner(sampler="ddim")
         .failure_result(frame, "TURN_LEFT", "boom")
         .metadata["sampler"]
         == "ddim"
+    )
+    # ``auto`` is unresolved until a model is loaded or injected; do not
+    # fabricate the legacy DDIM default before then.
+    assert (
+        HoleRefiner()
+        .failure_result(frame, "TURN_LEFT", "boom")
+        .metadata["sampler"]
+        is None
+    )
+
+
+def test_unloaded_auto_refiner_does_not_report_ddim_for_consistency_model(
+    monkeypatch, tmp_path
+):
+    checkpoint = tmp_path / "consistency_student.pt"
+    checkpoint.write_bytes(b"stub")
+    model = types.SimpleNamespace(
+        refinement_sampler="consistency",
+        config=types.SimpleNamespace(latent_size=16),
+    )
+    fake_torch = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(is_available=lambda: False)
+    )
+    monkeypatch.setattr(refinement_module, "_ENGINE_CACHE", {})
+    monkeypatch.setattr(
+        refinement_module,
+        "_load_refinement_api",
+        lambda: {
+            "torch": fake_torch,
+            "load_checkpoint": lambda path, *, device="cpu": (model, {}),
+            "decode_refined_frame": None,
+            "refine_latents": None,
+            "SDVAE": lambda *, device="cpu": object(),
+        },
+    )
+    empty_frame = np.full((64, 64, 3), 90, dtype=np.uint8)
+    refiner = HoleRefiner(
+        checkpoint_path=checkpoint,
+        num_inference_steps=4,
+        sampler="auto",
+    )
+
+    before = refiner.quick_result(empty_frame, "TURN_LEFT")
+    assert before.metadata["generated"]["reason"] == "mask_empty"
+    assert before.metadata["sampler"] is None
+
+    refiner.preload()
+    after = refiner.quick_result(empty_frame, "TURN_LEFT")
+    assert after.metadata["generated"]["reason"] == "mask_empty"
+    assert after.metadata["sampler"] == "consistency"
+
+    injected = HoleRefiner(
+        model=model, vae=object(), num_inference_steps=4, sampler="auto"
+    )
+    assert (
+        injected.quick_result(empty_frame, "TURN_LEFT").metadata["sampler"]
+        == "consistency"
+    )
+
+    explicit = HoleRefiner(
+        checkpoint_path=checkpoint,
+        num_inference_steps=4,
+        sampler="consistency",
+    )
+    assert (
+        explicit.quick_result(empty_frame, "TURN_LEFT").metadata["sampler"]
+        == "consistency"
     )
 
 

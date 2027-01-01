@@ -163,7 +163,7 @@ def test_reset_returns_tuple_shape_and_metadata(scene_root, tmp_path):
     assert info["refine"] is True
     assert info["max_steps"] == 60
     assert info["num_inference_steps"] == env.refiner.num_inference_steps
-    assert info["sampler"] in {"ddim", "consistency"}
+    assert info["sampler"] is None
     assert isinstance(info["elapsed_ms"], float)
     assert "refine_ms" in info
 
