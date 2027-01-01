@@ -470,3 +470,282 @@ commit; temporary harness output recorded above), long-horizon or multi-scene
 Agent API rollouts, live server/browser WebRTC integration, task
 reward/physics/object permanence, 30 FPS refined output, and cross-device
 bitwise equality of refined frames.
+
+## Day 24 - 2027-01-01 - RTX 4060 browser comparison-pane capture
+
+This records a real headless-Chrome browser capture of the merged Day 24
+two-pane comparison view on the RTX 4060 WSL2 host, using the real Vite UI and
+FastAPI WebRTC backend with the paired consistency student config. The capture
+was automated-only: DOM/layout/label assertions, PNG screenshots, and screenshot
+crop hashes were collected; no manual visual inspection is claimed. The left
+pane is the UI pane labelled `Ground Truth` / `Observed geometry /
+reconstruction`; it is not real-world ground truth. On this tree it renders the
+unavailable-fixture shell rather than observed geometry (defect detailed
+below), so the requested observed-pane-follows-camera behavior could not be
+observed in the browser.
+
+### Tree, plan files, host, and browser
+
+`Bhargav` was fast-forwarded to `origin/main`
+`e058e264f7a4781b2d537ebadcc1feee4d2cb9b7892d85c62d320124fc4fe63e`
+(merge of PR #82 after PR #83 and PR #81). `git status --short` was empty before
+this evidence edit. This tree includes `ComparisonStage.tsx` in `App.tsx` and
+the frontend label tests, but `App.tsx` passes only `imaginedWorld` to
+`ComparisonStage`; the `observedFixture` prop is not wired. No
+`team/week4/WEEK4_PLAN.md` or `team/week4/prompts/` directory exists in the
+shared parent `team/` folder (only `week1`-`week3`, `contracts.md`, and
+`WORKFLOW.md` are present), and no `WEEK4_PLAN.md` file was found anywhere in
+this checkout (`docs/week4/` contains only `EVALUATION.md`), so this run uses
+the task prompt and the Day 20/Day 23 evidence format. No tracked backend or
+frontend code was edited.
+
+```text
+verification_commit=e058e264f7a4781b2d537ebadcc1feee4d2cb9b7892d85c62d320124fc4fe63e
+branch=Bhargav
+kernel=6.18.58.1-microsoft-standard-WSL2 x86_64
+os=Ubuntu 22.04.5 LTS (WSL2, conda env worldforge311)
+device_name=NVIDIA GeForce RTX 4060 Laptop GPU
+nvidia_smi=NVIDIA GeForce RTX 4060 Laptop GPU, 560.94, 8188 MiB, 547 MiB, 0 %
+device_total_memory_bytes=8585216000
+device_total_memory_mib=8187.5
+python=3.11.18
+torch=2.4.1+cu121
+torchvision=0.19.1+cu121
+transformers=4.57.6
+numpy=1.26.4
+cuda_available=True
+cuda_version=12.1
+browser_path=C:\Program Files\Google\Chrome\Application\chrome.exe
+browser_name=Google Chrome
+browser_version=159.0.8154.113
+browser_headless=True
+user_agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36
+frontend=Vite 8.4.2 at http://127.0.0.1:5173
+backend=uvicorn at http://127.0.0.1:8000
+viewport_requested=1280x900 devicePixelRatio=1
+actual_viewport=1280x900
+qc_mode=automated-only (DOM/layout/label assertions + PNG viewport screenshots + screenshot crop hashes; no manual visual inspection)
+```
+
+### Checkpoint identity and paired config
+
+Local gitignored `models/checkpoints/dit_hm3d_cd.pt`, `59,237,952` bytes,
+SHA256 `bd32c7d6050ab25ebcf7afe3c8b5d07442633eff3340aae17a5c2883522e053c`.
+Backend runner env: `WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_cd.pt`,
+`WORLDFORGE_NUM_INFERENCE_STEPS=4`, `WORLDFORGE_HISTORY_NOISE_STD=0.0`,
+`WORLDFORGE_REFINEMENT_SAMPLER=auto`. Resolved host settings reported
+`dit_checkpoint=models/checkpoints/dit_hm3d_cd.pt`,
+`num_inference_steps=4`, `history_noise_std=0.0`,
+`refinement_sampler=auto`, `depth_device=cuda`,
+`depth_model_id=depth-anything/DA3METRIC-LARGE`,
+`depth_target_long_side=1280`. Refined WebRTC frame metadata resolved
+`sampler=consistency`, `num_inference_steps=4`, `seed=42`; no student+8 or
+teacher+4 pairing was used.
+
+### Synthetic photo and local capture files
+
+The uploaded image was the team-owned synthetic PNG already recorded on Day 22
+at gitignored `backend/uploads/sample/source.png`: PNG RGB `1280x960`,
+`2,127,667` bytes, SHA256
+`cc134319777671a8efb9d9a4b4e1a402b815ee09f29d2f00d69fa78ac9f78be3`. No personal
+photos were used and photo bytes were not logged by the backend. UI selection
+text was `Selected: source.png (2.03 MB)`. Upload response:
+`{"scene_id":"4af1a120d0224f0383cb486617097b66","width":1280,"height":960,"warnings":["FOV assumed: no usable EXIF focal length and sensor width; using ~65° horizontal field of view."]}`
+(3.64 s). The browser cleanup `DELETE /api/scenes/4af1a120d0224f0383cb486617097b66`
+returned `204` and the scene directory was removed; no uploaded scene or
+capture artifact is tracked.
+
+All capture outputs are local and gitignored under
+`backend/uploads/day24_comparison/`: `day24_capture.py`,
+`day24_capture.json`, `day24_capture.log`, `day24_host_facts.json`,
+`day24_host_facts.sh`, `day24_checks.sh`, `day24_checks_4060.log`,
+`day24_backend.sh`/`.log`/`.pid`, `day24_vite.sh`/`.log`/`.err.log`,
+`check_actions_scene_upload.json`, and the PNG capture files below.
+
+| State | Local PNG file (1280x900) | Bytes | SHA256 |
+|---|---|---:|---|
+| connected initial | `backend/uploads/day24_comparison/day24_00_initial_1280x900.png` | 250704 | `16a05d659d9da37eaf21491382d1c1c24390eb2e744ea87706ae81168d91a440` |
+| MOVE_FORWARD | `backend/uploads/day24_comparison/day24_01_move_forward_1280x900.png` | 289857 | `5c97ebdbceb29d3014ac438d018f928152d19afb3f9a3c46e087f9f20b806c88` |
+| TURN_LEFT refined | `backend/uploads/day24_comparison/day24_02_turn_left_1280x900.png` | 189701 | `eb1ed463c4df8e285b3178e8c0a549d9def1bac462d63beb93c2069528228ed2` |
+| PICK_OBJECT key held | `backend/uploads/day24_comparison/day24_03_pick_object_held_1280x900.png` | 190334 | `3a759f41fca0917b13988bde40727ab4276518c5c187b2414393f8a8bb20e6d5` |
+| PICK_OBJECT after release | `backend/uploads/day24_comparison/day24_03_pick_object_1280x900.png` | 237068 | `48108a5453f1e95c04467a164a0828d32334183aea76d41df70e276e47a48d11` |
+| TURN_RIGHT (mask empty) | `backend/uploads/day24_comparison/day24_04_turn_right_1280x900.png` | 238449 | `bd574efe66aa9cd1c9fcc55ead223d76c3a8ecb6cb7f44c3a1e94317d149a5d9` |
+| TURN_RIGHT again (refined) | `backend/uploads/day24_comparison/day24_05_turn_right_again_1280x900.png` | 242957 | `d347929a981ab663ade803ecf95c6e9156a6b7fb5ab2880e0226d62126f9bdf9` |
+| RESET | `backend/uploads/day24_comparison/day24_06_reset_1280x900.png` | 244644 | `d3f694e1edc16e2fd87fc23fef0e2dbcb1a978b7e90ad6d73673684e839b4fbc` |
+
+### Exact commands
+
+Capture runner (Windows Python with Playwright driving installed Chrome against
+the WSL2 backend/Vite servers started with the paired env):
+
+```bash
+python backend/uploads/day24_comparison/day24_capture.py
+```
+
+Backend action checks on the RTX 4060 WSL2 host (the script uploads the same
+synthetic PNG for the `--video` active-scene check, then cleans up):
+
+```bash
+wsl.exe -d Ubuntu-22.04 -- bash /mnt/c/Users/vasak/OneDrive/Desktop/WordForge/Bhargav/backend/uploads/day24_comparison/day24_checks.sh
+```
+
+### Real browser flow and action observations
+
+UI flow: page load -> choose synthetic PNG -> `Upload photo` ->
+`POST /api/scenes` `200` -> automatic `POST /offer` `200` -> connection
+`connected` -> `Stream` `receiving` -> canvas visible in the `Imagined World`
+pane -> scripted actions over the `actions` DataChannel. All six DataChannel
+action acks (`seq` 1-6) were `accepted=true` with no rejected acks.
+
+`PICK_OBJECT` (`e`, seq 3) was sent and acked, and while held the UI readout
+(`Current action`) showed `PICK OBJECT` and the stats overlay showed
+`ACTION | PICK OBJECT`, with status rows `Sequence: 3`,
+`Last acknowledgement: accepted`, `Stream: receiving`. No frame metadata
+message with `action=PICK_OBJECT` was emitted; the frame metadata action stayed
+`TURN_LEFT` (backend `SceneVideoTrack` updates its last action only for camera
+actions or `RESET`). This is recorded as a telemetry defect to report to Vinesh
+rather than hidden.
+
+| Action (key) | seq / ack | Frame metadata observed | UI generated label |
+|---|---|---|---|
+| `MOVE_FORWARD` (`w`) | 1 / accepted | frame 19 `action=MOVE_FORWARD`, `reason=mask_empty`, `filled=false`, `pixel_fraction=0`, `num_inference_steps=4`, `sampler=null`, `seed=42` | none (`mask_empty` is not shown) |
+| `TURN_LEFT` (`a`) | 2 / accepted | frames 33-44 `refining`/`filled=false`; frame 45 `refined`, `filled=true`, `pixel_fraction=0.3397102355957031`, `refine_ms=155.689`, `elapsed_ms=1064.894`, `steps=4`, `sampler=consistency`, `seed=42` | pending `Refining unobserved region · 34% of view` / `Observed geometry shown while the fill is generated.`, then generated `Generated region · 34% of view` / `generated (DiT hole refinement; unobserved regions synthesized, not ground truth) · 4 steps · 155.689 ms` |
+| `PICK_OBJECT` (`e`) | 3 / accepted | held readout `PICK OBJECT`; no `PICK_OBJECT` frame metadata action observed (metadata stayed `TURN_LEFT` refined) | generated label remained `Generated region · 34% of view` with the same detail |
+| `TURN_RIGHT` (`d`) | 4 / accepted | frame 73 `action=TURN_RIGHT`, `reason=mask_empty`, `filled=false`, `pixel_fraction=0`, `steps=4`, `sampler=consistency` | none |
+| `TURN_RIGHT` (`d`) | 5 / accepted | frame 86 `refining`/`filled=false` `pixel_fraction=0.36432647705078125`; frame 94 `refined`, `filled=true`, `refine_ms=243.423`, `elapsed_ms=718.832`, `steps=4`, `sampler=consistency`, `seed=42` | pending `Refining unobserved region · 36% of view`, then generated `Generated region · 36% of view` / `generated (DiT hole refinement; unobserved regions synthesized, not ground truth) · 4 steps · 243.423 ms` |
+| `RESET` (`r`) | 6 / accepted | frame 108 `action=RESET`, `reason=mask_empty`, `filled=false`, `pixel_fraction=0`, `steps=4`, `sampler=consistency` | none |
+
+Backend frame metadata also reported `"no generated region (mask empty;
+observed geometry preserved)"` for mask-empty frames and `"unobserved renderer
+region (refinement pending; observed geometry shown)"` while refining. The
+generated-region notice was present in the `Imagined World` pane only; the
+observed pane had zero generated labels, canvas, video, or image elements in all
+eight captured states.
+
+### Two-pane layout and automated QC
+
+At 1280x900 the two-pane grid was side by side:
+`comparisonStageDisplay=grid`, `comparisonStageColumns="450.25px 450.25px"`,
+observed pane `left=38.39 right=488.64`, imagined pane `left=508.64
+right=958.89`, both `top=81.80 bottom=871.98`. Pane headings and subtitles were
+present in every state:
+
+```text
+Ground Truth / Observed geometry / reconstruction
+Observed fixture unavailable
+Unobserved holes remain unfilled until fixture-based observed content is provided.
+Imagined World / Live streamed refinement
+```
+
+Observed pane content text was identical in all eight states, its media counts
+were `{canvas:0, video:0, img:0, generated_label:0}` in all states, and the
+observed-pane screenshot crop pixel SHA256 was unchanged across all states:
+`c15d2220662584e53f0f1448fb57a9147449b7b66d320b606f6d929c1d70ee40`
+(`unique=1`). The imagined-pane crop changed in all eight states (`unique=8`),
+confirming the right pane updated through the actions. The observed pane does
+not render observed geometry or follow the camera actions in this tree.
+
+Automated checks per state: panes side by side `true`; panes within viewport
+`true`; page horizontal overflow `false`; generated label within imagined pane
+and viewport `true`; label not clipped `true`; stats overlay and Reset within
+imagined pane `true`; label-vs-Reset and stats-vs-Reset overlap `false`.
+However, in all four generated-label states the generated label overlapped the
+stats overlay (defect below), so the capture report records `ok=false` with
+blockers `02_turn_left`, `03_pick_object_held`, `03_pick_object`, and
+`05_turn_right_again` each `overlap_label_stats true`.
+
+Browser diagnostics: `console_errors=[]`, `console_warnings=[]`,
+`page_errors=[]`, `request_failures=[]`, `http_errors=[]` (41 captured page
+responses, no page HTTP >=400; console contained only Vite debug connecting/
+connected messages and a React DevTools info message). Page
+network saw `POST /api/scenes 200`, `GET /api/config 200`, scene asset GETs
+`200`, and `POST /offer 200`.
+
+### Defects found (owners to notify)
+
+1. **Observed pane is not wired to observed geometry (owner: Omkarnadh frontend
+   integration; Vinesh backend/observed stream wiring).** `App.tsx` renders
+   `<ComparisonStage imaginedWorld={...} />` without `observedFixture`, so the
+   left `Ground Truth` pane only shows `Observed fixture unavailable` /
+   `Unobserved holes remain unfilled until fixture-based observed content is
+   provided.` It has no canvas/video/image and its crop is pixel-identical
+   across all actions. The merged backend test
+   `test_observed_pane_separation_and_renderer_only_follower_with_student` only
+   exercises a renderer-only geometry follower directly; no signaling/frontend
+   observed stream is wired. Therefore the browser capture cannot demonstrate
+   unfilled observed holes following the same camera actions; this is a
+   blocker for the Day 24 comparison-view acceptance criterion.
+2. **Generated-region label overlaps the stats overlay in the imagined pane
+   (owner: Omkarnadh frontend).** At 1280x900, the pane width is 450.25px
+   (`stageFrame` 448.25px). In `02_turn_left` (and the other generated states),
+   generated label rect is `left=525.640625 top=157.796875 right=845.640625
+   bottom=220.640625 width=320 height=62.84375`; stats overlay rect is
+   `left=525.640625 top=157.796875 right=941.890625 bottom=253.796875
+   width=416.25 height=96`. Overlap is the full label
+   `320 x 62.84375 = 20110 px²`. Both are anchored at top 14px (`left: 16px`
+   for the generated label, `right: 16px` for the stats overlay); the stats
+   overlay's `max-width: calc(100% - 32px)` makes it span 416.25px across the
+   narrow imagined pane and collide with the generated label.
+3. **`PICK_OBJECT` frame metadata action stays the previous camera action
+   (owner: Vinesh backend).** `PICK_OBJECT` was acked (`seq=3`,
+   `accepted=true`) and the held UI showed `PICK OBJECT`, but no frame metadata
+   with `action=PICK_OBJECT` was sent; frames continued reporting
+   `action=TURN_LEFT`. Day 23's Agent API reported `action=PICK_OBJECT` on the
+   equivalent step, so this is a signaling renderer telemetry gap.
+
+### Backend action checks (RTX 4060, paired config active)
+
+```text
+=== check_actions datachannel-only ===
+PASS: acks=100 accepted=100 p50=2.50ms p95=3.79ms max=5.88ms
+=== upload synthetic scene for check_actions --video ===
+{"scene_id":"980bb1baed0543bea2dac0eac46130a3","width":1280,"height":960,"warnings":["FOV assumed: no usable EXIF focal length and sensor width; using ~65° horizontal field of view."]}
+scene_id=980bb1baed0543bea2dac0eac46130a3
+=== check_actions --video ===
+PASS: acks=100 accepted=100 p50=1.24ms p95=2.11ms max=3.02ms
+SCENE: frames=22 resolution=512x512 fps=10.2 action_to_frame_ms(count=3,p50=86.3,p95=123.0,max=123.0) probe_ack_max=7.37ms labels=["no generated region (mask empty; observed geometry preserved)", "unobserved renderer region (refinement pending; observed geometry shown)"]
+=== cleanup scene ===
+delete_status=404
+scene_dir_exists_after=false
+```
+
+The `--video` cleanup DELETE returned `404` because the backend already removed
+the uploaded scene when the check's last peer disconnected; the scene directory
+was absent after the check (`scene_dir_exists_after=false`), so this is expected
+auto-cleanup, not a check failure.
+
+### Artifact checks
+
+```text
+$ git check-ignore -v backend/uploads/day24_comparison/day24_capture.py backend/uploads/day24_comparison/day24_capture.json backend/uploads/day24_comparison/day24_capture.log backend/uploads/day24_comparison/day24_00_initial_1280x900.png backend/uploads/day24_comparison/day24_02_turn_left_1280x900.png backend/uploads/day24_comparison/day24_host_facts.json backend/uploads/day24_comparison/day24_checks_4060.log backend/uploads/sample/source.png models/checkpoints/dit_hm3d_cd.pt
+.gitignore:31:backend/uploads/	backend/uploads/day24_comparison/day24_capture.py
+.gitignore:31:backend/uploads/	backend/uploads/day24_comparison/day24_capture.json
+.gitignore:31:backend/uploads/	backend/uploads/day24_comparison/day24_capture.log
+.gitignore:31:backend/uploads/	backend/uploads/day24_comparison/day24_00_initial_1280x900.png
+.gitignore:31:backend/uploads/	backend/uploads/day24_comparison/day24_02_turn_left_1280x900.png
+.gitignore:31:backend/uploads/	backend/uploads/day24_comparison/day24_host_facts.json
+.gitignore:31:backend/uploads/	backend/uploads/day24_comparison/day24_checks_4060.log
+.gitignore:31:backend/uploads/	backend/uploads/sample/source.png
+.gitignore:26:models/checkpoints/	models/checkpoints/dit_hm3d_cd.pt
+
+$ git ls-files backend/uploads models/checkpoints dataset/processed/latents
+(empty)
+
+$ git status --short
+ M docs/week4/EVALUATION.md
+```
+
+### Blockers and not measured
+
+- Left observed geometry is not rendered or wired to the WebRTC stream in this
+  tree; the observed pane only shows the static unavailable-fixture fallback, so
+  observed-hole-following-camera behavior remains unverified in the browser
+  pending Omkarnadh/Vinesh's fixture/stream integration.
+- The generated-region label overlaps the stats overlay at 1280x900 (20110 px²
+  overlap), so the clean two-pane label layout is not accepted until fixed.
+- `PICK_OBJECT` frame metadata lacks the pick action label despite an accepted
+  ack and UI readout.
+- No manual visual QC was performed (automated-only capture); no video recording
+  was made (PNG viewport screenshots + JSON evidence only); no additional
+  viewports were captured; no git push or PR was created for this Day 24 work
+  (held per instruction).
