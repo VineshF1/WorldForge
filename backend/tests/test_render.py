@@ -316,7 +316,8 @@ def test_live_scene_track_reports_configured_steps_in_frame_metadata(
 
     assert track.last_metadata is not None
     assert track.last_metadata["num_inference_steps"] == 3
-    assert track.last_metadata["sampler"] == "ddim"
+    # ``auto`` stays unresolved until a model is loaded; never fabricate ddim.
+    assert track.last_metadata["sampler"] is None
     assert "history_noise_std" not in track.last_metadata
 
 

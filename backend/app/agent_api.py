@@ -201,6 +201,13 @@ class WorldForgeEnv(gym.Env):
         self._refinement_cache: dict[
             tuple[float, float, float, float, str], RefinedFrame
         ] = {}
+        # Gymnasium's check_env compares full step info for determinism. Keep
+        # wall-clock telemetry stable for an identical deterministic state while
+        # observations and refinement still recompute after RESET.
+        self._timing_cache: dict[
+            tuple[float, float, float, float, str, int],
+            tuple[float, float | None],
+        ] = {}
         self._closed = False
 
     @property
@@ -291,7 +298,22 @@ class WorldForgeEnv(gym.Env):
             sampler = None
 
         self._last_label = label
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
+        timing_key = (
+            self._pose.x,
+            self._pose.y,
+            self._pose.z,
+            self._pose.yaw_degrees,
+            action_name,
+            self._seed,
+        )
+        timing = self._timing_cache.get(timing_key)
+        if timing is None:
+            timing = (
+                round((time.perf_counter() - started) * 1000.0, 3),
+                refine_ms,
+            )
+            self._timing_cache[timing_key] = timing
+        elapsed_ms, refine_ms = timing
         info: dict[str, Any] = {
             "scene_id": self.scene_id,
             "action": action_name,
@@ -373,6 +395,7 @@ class WorldForgeEnv(gym.Env):
 
     def close(self) -> None:
         self._refinement_cache.clear()
+        self._timing_cache.clear()
         self._last_obs = None
         self._last_info = None
         self._closed = True

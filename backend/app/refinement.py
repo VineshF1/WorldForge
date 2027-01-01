@@ -183,7 +183,13 @@ class HoleRefiner:
         """Device actually selected for model/VAE loading, once resolved."""
         return self._resolved_device
 
-    def _configured_sampler(self, model: Any | None = None) -> str:
+    def _configured_sampler(self, model: Any | None = None) -> str | None:
+        """Resolve the sampler without fabricating one before it is known.
+
+        Explicit ``ddim``/``consistency`` selections are reported even while
+        unloaded. ``auto`` stays ``None`` until a model is loaded or injected
+        and its ``refinement_sampler`` metadata is available.
+        """
         if self.sampler != "auto":
             return self.sampler
         candidate = model
@@ -191,6 +197,8 @@ class HoleRefiner:
             candidate = self._loaded.get("model")
         if candidate is None:
             candidate = self._model
+        if candidate is None:
+            return None
         value = getattr(candidate, "refinement_sampler", "ddim")
         return value if value in ("ddim", "consistency") else "ddim"
 
@@ -243,8 +251,13 @@ class HoleRefiner:
                 raise ValueError(
                     f"DiT latent_size must be {HOLE_LATENT_SIZE}, got {latent_size}"
                 )
+            resolved_sampler = self._configured_sampler(model)
+            if resolved_sampler is None:  # pragma: no cover - model is present
+                raise RefinementPairingError(
+                    "could not resolve refinement sampler from model metadata"
+                )
             _validate_sampler_step_pairing(
-                self._configured_sampler(model), self.num_inference_steps
+                resolved_sampler, self.num_inference_steps
             )
         except ModelUnavailableError as exc:
             self._unavailable = str(exc)

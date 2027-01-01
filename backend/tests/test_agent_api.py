@@ -163,7 +163,7 @@ def test_reset_returns_tuple_shape_and_metadata(scene_root, tmp_path):
     assert info["refine"] is True
     assert info["max_steps"] == 60
     assert info["num_inference_steps"] == env.refiner.num_inference_steps
-    assert info["sampler"] in {"ddim", "consistency"}
+    assert info["sampler"] is None
     assert isinstance(info["elapsed_ms"], float)
     assert "refine_ms" in info
 
@@ -546,6 +546,57 @@ def test_invalid_action_raises_without_state_change(scene_root, bad_action):
     assert np.array_equal(env.render(), obs_before)
 
 
+def test_gymnasium_check_env_passes_with_fixture(scene_root):
+    from gymnasium.envs.registration import EnvSpec
+    from gymnasium.utils.env_checker import check_env
+
+    def make_env(**kwargs):
+        render_mode = kwargs.pop("render_mode", "rgb_array")
+        return WorldForgeEnv(
+            SCENE_ID,
+            uploads_dir=scene_root,
+            width=WIDTH,
+            height=HEIGHT,
+            refine=False,
+            max_steps=5,
+            render_mode=render_mode,
+        )
+
+    env = make_env()
+    env.spec = EnvSpec(id="WorldForgeEnvPytest-v0", entry_point=make_env)
+    try:
+        check_env(env, skip_render_check=False)
+    finally:
+        env.close()
+
+
+def test_check_agent_api_script_observed_only_is_deterministic(capsys):
+    from scripts import check_agent_api
+
+    code = check_agent_api.main(
+        [
+            "--mode",
+            "observed-only",
+            "--width",
+            "64",
+            "--height",
+            "64",
+            "--repeat",
+            "2",
+            "--seed",
+            "7",
+        ]
+    )
+    output = capsys.readouterr().out
+    assert code == 0
+    assert "RESULT: OK" in output
+    assert "mode=observed-only" in output
+    assert "determinism: runs=2" in output
+    assert "identical_frame_bytes=True" in output
+    assert "identical_frame_hashes=True" in output
+    assert "identical_stable_info=True" in output
+
+
 def test_headless_import_blocks_fastapi_and_webrtc(scene_root):
     code = """
 import sys
@@ -558,7 +609,9 @@ class _BlockServerAndWebRTC:
 
 sys.meta_path.insert(0, _BlockServerAndWebRTC())
 import backend.app.agent_api as agent_api
+import scripts.check_agent_api as check_agent_api
 assert agent_api.WorldForgeEnv is not None
+assert check_agent_api.main is not None
 for name in ('fastapi', 'aiortc', 'av', 'uvicorn'):
     assert name not in sys.modules, name
 print('headless-import-ok')
