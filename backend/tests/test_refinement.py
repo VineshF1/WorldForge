@@ -1500,3 +1500,93 @@ def test_scene_track_30fps_coalesces_newer_poses_without_blocking():
         track.stop()
 
 
+def test_observed_pane_separation_and_renderer_only_follower_with_student():
+    """Refined SceneVideoTrack keeps observed pixels/geometry clean; renderer-only
+    follower renders the same pose without consuming actions or triggering refinement."""
+    pytest.importorskip("torch")
+    from models.dit.refine import GENERATED_REGION_LABEL
+
+    model, _, _ = _tiny_refiner()
+    model.refinement_sampler = "consistency"
+    model.consistency_sigma_data = 0.7
+
+    seen_inputs: list[np.ndarray] = []
+    student_refiner = HoleRefiner(
+        model=model,
+        vae=_FakeVAE(),
+        num_inference_steps=4,
+        history_noise_std=0.0,
+        sampler="auto",
+        seed=42,
+    )
+    orig_refine = student_refiner.refine
+
+    def spy_refine(rendered_rgb, action, *, pixel_mask=None):
+        seen_inputs.append(rendered_rgb.copy())
+        return orig_refine(rendered_rgb, action, pixel_mask=pixel_mask)
+
+    student_refiner.refine = spy_refine  # type: ignore[method-assign]
+    geometry = _plane_geometry()
+    positions_before = geometry.positions.copy()
+    colors_before = geometry.colors.copy()
+    queue = ActionQueue()
+    track = SceneVideoTrack(
+        geometry, queue, width=64, height=64, fps=1000, refiner=student_refiner
+    )
+    bg = np.asarray(BACKGROUND, dtype=np.uint8)
+
+    try:
+        # Frame 0 at origin: no holes -> mask_empty, observed frame equals raw geometry.
+        asyncio.run(track.recv())
+        observed_origin = geometry.render(track.camera_pose, 64, 64)
+        assert track.last_refinement is not None
+        assert np.array_equal(track.last_refinement.frame, observed_origin)
+        assert track.last_metadata["generated"]["reason"] == "mask_empty"
+
+        # TURN_LEFT: refined track fills holes with paired consistency student (steps=4),
+        # while renderer-only observed follower at the same pose stays raw/unfilled.
+        queue.submit("TURN_LEFT", 1)
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline:
+            asyncio.run(track.recv())
+            if (
+                track.last_metadata is not None
+                and track.last_metadata["generated"]["reason"] == "refined"
+            ):
+                break
+            time.sleep(0.01)
+
+        assert len(seen_inputs) == 1
+        assert track.last_metadata["sampler"] == "consistency"
+        assert track.last_metadata["num_inference_steps"] == 4
+        assert track.last_metadata["generated"]["label"] == GENERATED_REGION_LABEL
+        assert track.last_metadata["generated"]["filled"] is True
+
+        # Renderer-only comparison follower reads the active pose without consuming actions or refining.
+        observed_follower = geometry.render(track.camera_pose, 64, 64)
+        holes = pixel_hole_mask(observed_follower)
+        assert holes.any()
+        assert queue.next() is None
+        assert len(seen_inputs) == 1
+        assert np.array_equal(seen_inputs[0], observed_follower)
+        assert np.all(observed_follower[holes] == bg, axis=-1).all()
+        assert np.array_equal(track.last_refinement.frame[~holes], observed_follower[~holes])
+        assert not np.array_equal(track.last_refinement.frame[holes], observed_follower[holes])
+
+        # Shared SceneGeometry arrays were never mutated by refinement.
+        assert np.array_equal(geometry.positions, positions_before)
+        assert np.array_equal(geometry.colors, colors_before)
+
+        # RESET clears cached refined state so post-RESET observed/refined frames do not inherit old fill.
+        assert len(track._completed_results) == 1
+        queue.submit("RESET", 2)
+        asyncio.run(track.recv())
+        assert track._completed_results == {}
+        assert track._pending_job is None
+        post_reset_observed = geometry.render(track.camera_pose, 64, 64)
+        assert np.array_equal(track.last_refinement.frame, post_reset_observed)
+    finally:
+        track.stop()
+
+
+
