@@ -1,10 +1,22 @@
 
-import { formatAction, formatFps, formatMs } from '../utils/format'
+import {
+  formatAction,
+  formatActionAckLatency,
+  formatElapsedTime,
+  formatFps,
+  formatInferenceSteps,
+  formatRefineLatency,
+  formatSampler,
+} from '../utils/format'
 import type { ConnectionStatus } from '../hooks/useWebRTC'
 
 interface StatsOverlayProps {
   fps: number | null
   latencyMs: number | null
+  refineMs?: number | null
+  elapsedMs?: number | null
+  numInferenceSteps?: number | null
+  sampler?: string | null
   connectionState: ConnectionStatus
   currentAction: string
   frameCount: number
@@ -13,6 +25,10 @@ interface StatsOverlayProps {
 function StatsOverlay({
   fps,
   latencyMs,
+  refineMs = null,
+  elapsedMs = null,
+  numInferenceSteps = null,
+  sampler = null,
   connectionState,
   currentAction,
   frameCount,
@@ -25,8 +41,28 @@ function StatsOverlay({
       </div>
 
       <div className="stats-item">
-        <span className="stats-label">Latency</span>
-        <span className="stats-value">{formatMs(latencyMs)}</span>
+        <span className="stats-label">Action ack</span>
+        <span className="stats-value">{formatActionAckLatency(latencyMs)}</span>
+      </div>
+
+      <div className="stats-item">
+        <span className="stats-label">Refine</span>
+        <span className="stats-value">{formatRefineLatency(refineMs)}</span>
+      </div>
+
+      <div className="stats-item">
+        <span className="stats-label">Elapsed</span>
+        <span className="stats-value">{formatElapsedTime(elapsedMs)}</span>
+      </div>
+
+      <div className="stats-item">
+        <span className="stats-label">Steps</span>
+        <span className="stats-value">{formatInferenceSteps(numInferenceSteps)}</span>
+      </div>
+
+      <div className="stats-item">
+        <span className="stats-label">Sampler</span>
+        <span className="stats-value">{formatSampler(sampler)}</span>
       </div>
 
       <div className="stats-item">

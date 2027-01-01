@@ -28,36 +28,46 @@ const telemetryCases: Array<{
   fields: Record<string, unknown>
   expectedSteps: number | undefined
   expectedRefineMs: number | null | undefined
+  expectedElapsedMs: number | null | undefined
 }> = [
   {
     name: 'absent telemetry',
     fields: {},
     expectedSteps: undefined,
     expectedRefineMs: undefined,
+    expectedElapsedMs: undefined,
   },
   {
     name: 'valid telemetry',
-    fields: { num_inference_steps: 4, refine_ms: 123.5 },
+    fields: { num_inference_steps: 4, refine_ms: 123.5, elapsed_ms: 42.5 },
     expectedSteps: 4,
     expectedRefineMs: 123.5,
+    expectedElapsedMs: 42.5,
   },
   {
     name: 'refinement duration without a step count',
-    fields: { refine_ms: 123.5 },
+    fields: { refine_ms: 123.5, elapsed_ms: 42.5 },
     expectedSteps: undefined,
     expectedRefineMs: 123.5,
+    expectedElapsedMs: 42.5,
   },
   {
     name: 'a null refinement duration',
-    fields: { num_inference_steps: 2, refine_ms: null },
+    fields: { num_inference_steps: 2, refine_ms: null, elapsed_ms: null },
     expectedSteps: 2,
     expectedRefineMs: null,
+    expectedElapsedMs: null,
   },
   {
     name: 'malformed telemetry',
-    fields: { num_inference_steps: -1, refine_ms: 'unknown' },
+    fields: {
+      num_inference_steps: -1,
+      refine_ms: 'unknown',
+      elapsed_ms: '42.5',
+    },
     expectedSteps: undefined,
     expectedRefineMs: undefined,
+    expectedElapsedMs: undefined,
   },
 ]
 
@@ -132,7 +142,7 @@ describe('useFrameMetadata', () => {
 
   it.each(telemetryCases)(
     'preserves generated metadata with $name',
-    ({ fields, expectedSteps, expectedRefineMs }) => {
+    ({ fields, expectedSteps, expectedRefineMs, expectedElapsedMs }) => {
       const channel = new MockDataChannel()
       const { result } = renderHook(() =>
         useFrameMetadata(channel as unknown as RTCDataChannel),
@@ -148,6 +158,7 @@ describe('useFrameMetadata', () => {
 
       expect(result.current?.num_inference_steps).toBe(expectedSteps)
       expect(result.current?.refine_ms).toBe(expectedRefineMs)
+      expect(result.current?.elapsed_ms).toBe(expectedElapsedMs)
       expect(result.current?.generated.reason).toBe('refined')
       expect(result.current?.generated.filled).toBe(true)
       expect(result.current?.generated.pixel_fraction).toBe(0.25)
