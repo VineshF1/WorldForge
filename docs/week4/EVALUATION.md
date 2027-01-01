@@ -181,3 +181,292 @@ $ git status --short --untracked-files=all
 Rust renderer extension (not built yet), GPU-accelerated rendering, live
 sweep/Agent API rollout, browser/WebRTC integration on this baseline, and
 refinement latency on top of these renderer timings.
+
+## Day 23 - 2027-01-01 - Headless Agent API scripted rollout
+
+### Tree, host, checkpoint, and pairing
+
+`Bhargav` was fast-forwarded from `9ad0775` to `origin/main`
+`1401d254050fb151b990f1b8a498b90172c2446efececbab9fe45764f1268bd7`
+(merge of PR #79) which contains Vinesh's Agent API PR #76 head `2124b9b`
+(`Feat: scaffold agent api and rust crate`, merge `aaa62cdf`). The tracked
+`scripts/check_agent_api.py` script named in the Day 23 task is absent from
+this tree and from all remote branches at sync time: running
+`python -m scripts.check_agent_api` exits with
+`No module named scripts.check_agent_api`. That missing script is reported to
+Vinesh in the Week 4 PR for this run; no tracked code was edited here. The
+rollout below therefore drives the
+merged `backend.app.agent_api.WorldForgeEnv` directly from a temporary
+gitignored harness, `backend/uploads/week4_render_bench/agent_rollout.py`,
+which is not committed.
+
+Headless import was re-checked with `fastapi`, `aiortc`, `av`, and `uvicorn`
+blocked by a `sys.meta_path` guard and no server/browser running:
+
+```text
+WorldForgeEnv=backend.app.agent_api.WorldForgeEnv
+server_browser_modules_loaded=none
+headless-import-ok
+```
+
+Host: WSL2 Ubuntu 22.04.5 LTS (`Linux 6.18.58.1-microsoft-standard-WSL2
+x86_64`), NVIDIA GeForce RTX 4060 Laptop GPU (`8188 MiB`, driver `560.94`),
+conda environment `worldforge311`, Python `3.11.18`, `torch 2.4.1+cu121`,
+`torchvision 0.19.1+cu121`, `transformers 4.57.6`, `numpy 1.26.4`.
+`gymnasium 1.4.0` was missing from the pre-existing conda environment even
+though it is in `requirements/base.txt`; it was installed into `worldforge311`
+for this run and recorded here.
+
+Checkpoint identity re-verified on this host: local gitignored
+`models/checkpoints/dit_hm3d_cd.pt`, `59,237,952` bytes, SHA256
+`bd32c7d6050ab25ebcf7afe3c8b5d07442633eff3340aae17a5c2883522e053c`,
+`step=2000`, `seed=42`, `sampler=consistency`, `sigma_data=0.7`,
+`n_timesteps=3`, `schedule=[999, 666, 333, 0]`. Paired env:
+`WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_cd.pt`,
+`WORLDFORGE_NUM_INFERENCE_STEPS=4`, `WORLDFORGE_HISTORY_NOISE_STD=0.0`,
+`WORLDFORGE_REFINEMENT_SAMPLER=auto` (resolves to `consistency` after model
+load). No student+8 or teacher+4 pairing was used.
+
+Scene: gitignored team-owned synthetic fixture
+`backend/uploads/week4_render_bench/agent_uploads/rollout_synthetic/scene`
+(copy of the same `19200`-vertex, `(160, 120)` grid synthetic scene used on
+Day 22; no user photos; never committed).
+
+### Exact commands
+
+Run from the repository root in WSL2 Ubuntu 22.04 with `worldforge311` active:
+
+```bash
+source /opt/miniconda3/etc/profile.d/conda.sh && conda activate worldforge311
+python -m scripts.check_agent_api
+python backend/uploads/week4_render_bench/agent_import_probe.py
+WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_cd.pt \
+WORLDFORGE_NUM_INFERENCE_STEPS=4 \
+WORLDFORGE_HISTORY_NOISE_STD=0.0 \
+WORLDFORGE_REFINEMENT_SAMPLER=auto \
+python backend/uploads/week4_render_bench/agent_rollout.py --mode both --device auto \
+  | tee backend/uploads/week4_render_bench/agent_rollout_4060.log
+```
+
+The temporary harness resets the env at seed `42`, runs the fixed action
+sequence `[1, 3, 1, 5, 0, 7, 4, 2, 6]` (`MOVE_FORWARD`, `TURN_LEFT`,
+`MOVE_FORWARD`, `PICK_OBJECT`, `NONE`, `RESET`, `TURN_RIGHT`,
+`MOVE_BACKWARD`, `STOP`) twice per mode at `512x512` with `max_steps=60`, and
+runs a `max_steps=3` truncation probe. Stable-info and frame-byte determinism
+ignore only `elapsed_ms` and `refine_ms`.
+
+### Verbatim RTX 4060 scripted rollout output (paired student, both modes)
+
+```text
+python=3.11.18 numpy=1.26.4 torch=2.4.1+cu121 transformers=4.57.6 gymnasium=1.4.0
+requested_device=auto torch_cuda_available=True cuda_version=12.1
+device_name=NVIDIA GeForce RTX 4060 Laptop GPU device_total_memory_mib=8187.5
+settings: checkpoint=models/checkpoints/dit_hm3d_cd.pt num_inference_steps=4 history_noise_std=0.0 refinement_sampler=auto
+checkpoint_bytes=59237952 checkpoint_sha256=bd32c7d6050ab25ebcf7afe3c8b5d07442633eff3340aae17a5c2883522e053c
+uploads_dir=backend/uploads/week4_render_bench/agent_uploads scene_id=rollout_synthetic
+action_sequence=[1, 3, 1, 5, 0, 7, 4, 2, 6] (MOVE_FORWARD, TURN_LEFT, MOVE_FORWARD, PICK_OBJECT, NONE, RESET, TURN_RIGHT, MOVE_BACKWARD, STOP)
+seed=42 width=512 height=512 max_steps=60 repeat=2
+=== mode=refined refine=True ===
+run=1
+  frame=0 action=RESET action_index=7 step=0 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=reset terminated=reset truncated=reset label=None generated_label='no generated region (mask empty; observed geometry preserved)' filled=False reason=mask_empty pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=4 sampler=ddim seed=42 refine=True refine_ms=None elapsed_ms=24.606 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=b1402da70fa23e6d1678f26e7d9c8048501145a6268e0dfe6e030352b12d45e0
+  frame=1 action=MOVE_FORWARD action_index=1 step=1 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": -0.25} reward=0.0 terminated=False truncated=False label=None generated_label='no generated region (mask empty; observed geometry preserved)' filled=False reason=mask_empty pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=4 sampler=ddim seed=42 refine=True refine_ms=None elapsed_ms=24.108 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=70739f1a0a1b02d502c809732a56d1ee9845db533a2c492a0489d16e2564b5e5
+  frame=2 action=TURN_LEFT action_index=3 step=2 pose={"x": 0.0, "y": 0.0, "yaw": 30.0, "z": -0.25} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.339710 latent_fraction=0.386719 bbox=[0, 0, 261, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=459.8 elapsed_ms=9958.233 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=74f11a18babe8bb564f3ed9315b303f513f40e3de354d510a690f4d54e4fb78a
+  frame=3 action=MOVE_FORWARD action_index=1 step=3 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=34.335 elapsed_ms=122.529 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=fa869d3960ab91a40c2ac36b2e9142fdecf0d8dcaceb10a5cb6f7cc21eba4a14
+  frame=4 action=PICK_OBJECT action_index=5 step=4 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label='PICK_OBJECT (imagined; no object state persisted)' generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=45.569 elapsed_ms=114.611 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=9db10355808fb9ec0f519240ab6be772b33280613f8cb8b7de6fa04d610667ed
+  frame=5 action=NONE action_index=0 step=5 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=32.401 elapsed_ms=102.383 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=ea2acbd523a8db4592d39871516904b32835cde45dfcad83547e41cbd944323d
+  frame=6 action=RESET action_index=7 step=6 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False label=None generated_label='no generated region (mask empty; observed geometry preserved)' filled=False reason=mask_empty pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=None elapsed_ms=23.498 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=b1402da70fa23e6d1678f26e7d9c8048501145a6268e0dfe6e030352b12d45e0
+  frame=7 action=TURN_RIGHT action_index=4 step=7 pose={"x": 0.0, "y": 0.0, "yaw": -30.0, "z": 0.0} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.476608 latent_fraction=0.546875 bbox=[123, 0, 512, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=31.496 elapsed_ms=93.391 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=4eeb54d858160ce4423f1c0ae08eae7db5fff4d12c159bed9608a2a1fb66114c
+  frame=8 action=MOVE_BACKWARD action_index=2 step=8 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": -30.0, "z": 0.21650635094610968} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.522224 latent_fraction=0.593750 bbox=[0, 0, 512, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=30.135 elapsed_ms=95.002 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=a2e0dbb9db92fb6a49d61a715ad929a279d8ab765d6a1bcee4085db56967f758
+  frame=9 action=STOP action_index=6 step=9 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": -30.0, "z": 0.21650635094610968} reward=0.0 terminated=True truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.522224 latent_fraction=0.593750 bbox=[0, 0, 512, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=34.065 elapsed_ms=107.464 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=2bfa82369c7afe44563fcbba068bdf67615787516ca31de1cb595a25973e3d43
+run1_timing: total_elapsed_ms=10675.823 refine_ms=[None, None, 459.8, 34.335, 45.569, 32.401, None, 31.496, 30.135, 34.065] elapsed_ms=[24.606, 24.108, 9958.233, 122.529, 114.611, 102.383, 23.498, 93.391, 95.002, 107.464]
+run1_all_frames_sha256=e8dcb687329ac73494894b82265c843dcac181f4fd82afc09dae1dfb9a44b039
+run1_resolved_device=cuda
+run1_refiner_config={"checkpoint_path": "models/checkpoints/dit_hm3d_cd.pt", "history_noise_std": 0.0, "num_inference_steps": 4, "sampler_configured": "auto", "seed": 42}
+run2_all_frames_sha256=e8dcb687329ac73494894b82265c843dcac181f4fd82afc09dae1dfb9a44b039
+run2_timing: total_elapsed_ms=858.225 refine_ms=[None, None, 30.385, 31.121, 42.118, 37.368, None, 32.843, 32.196, 30.726] elapsed_ms=[32.522, 21.47, 110.168, 104.583, 142.566, 111.512, 21.771, 102.683, 101.91, 99.414]
+run2_resolved_device=cuda
+determinism: runs=2 frames=10 identical_frame_bytes=True identical_frame_hashes=True identical_stable_info=True identical_flags=True stable_ignored_fields=elapsed_ms,refine_ms
+stop_check: last_action=STOP terminated=True truncated=False
+truncation_probe: max_steps=3 action_sequence=[0, 0, 0]
+  frame=0 action=RESET frame_index=0 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=1 action=NONE frame_index=1 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=2 action=NONE frame_index=2 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=3 action=NONE frame_index=3 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=True obs_shape=(512, 512, 3) obs_dtype=uint8
+=== mode=observed-only refine=False ===
+run=1
+  frame=0 action=RESET action_index=7 step=0 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=reset terminated=reset truncated=reset label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=22.891 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=b1402da70fa23e6d1678f26e7d9c8048501145a6268e0dfe6e030352b12d45e0
+  frame=1 action=MOVE_FORWARD action_index=1 step=1 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": -0.25} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=22.573 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=70739f1a0a1b02d502c809732a56d1ee9845db533a2c492a0489d16e2564b5e5
+  frame=2 action=TURN_LEFT action_index=3 step=2 pose={"x": 0.0, "y": 0.0, "yaw": 30.0, "z": -0.25} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.339710 latent_fraction=0.386719 bbox=[0, 0, 261, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=22.562 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=6b8a41195603d1d5c95d502dec13a2b8111bb3c2fd84adb9572bf090bf9e2389
+  frame=3 action=MOVE_FORWARD action_index=1 step=3 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=24.981 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=14fda70b88888a0c1669352ad4f56de07f32403350e42d660db03493f26dff1e
+  frame=4 action=PICK_OBJECT action_index=5 step=4 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label='PICK_OBJECT (imagined; no object state persisted)' generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=23.931 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=14fda70b88888a0c1669352ad4f56de07f32403350e42d660db03493f26dff1e
+  frame=5 action=NONE action_index=0 step=5 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=23.553 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=14fda70b88888a0c1669352ad4f56de07f32403350e42d660db03493f26dff1e
+  frame=6 action=RESET action_index=7 step=6 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=20.884 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=b1402da70fa23e6d1678f26e7d9c8048501145a6268e0dfe6e030352b12d45e0
+  frame=7 action=TURN_RIGHT action_index=4 step=7 pose={"x": 0.0, "y": 0.0, "yaw": -30.0, "z": 0.0} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.476608 latent_fraction=0.546875 bbox=[123, 0, 512, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=18.952 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=74e3923c2adc7c08d06a665cfe7586d412ce1c6722dba7adfadc5797e15051c3
+  frame=8 action=MOVE_BACKWARD action_index=2 step=8 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": -30.0, "z": 0.21650635094610968} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.522224 latent_fraction=0.593750 bbox=[0, 0, 512, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=17.547 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=1faec2d185e01537bb4753a369b4619dd40be2b07971532032dfa264534d2711
+  frame=9 action=STOP action_index=6 step=9 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": -30.0, "z": 0.21650635094610968} reward=0.0 terminated=True truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.522224 latent_fraction=0.593750 bbox=[0, 0, 512, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=17.367 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=1faec2d185e01537bb4753a369b4619dd40be2b07971532032dfa264534d2711
+run1_timing: total_elapsed_ms=374.579 refine_ms=[None, None, None, None, None, None, None, None, None, None] elapsed_ms=[22.891, 22.573, 22.562, 24.981, 23.931, 23.553, 20.884, 18.952, 17.547, 17.367]
+run1_all_frames_sha256=181cf748145313ddcd42b70e3129955933a9644cdbab0296534db45508fa2d25
+run1_resolved_device=None
+run1_refiner_config=null
+run1_observed_only: refiner=None pixels_match_raw_geometry=True label_ok=True
+run2_all_frames_sha256=181cf748145313ddcd42b70e3129955933a9644cdbab0296534db45508fa2d25
+run2_timing: total_elapsed_ms=363.022 refine_ms=[None, None, None, None, None, None, None, None, None, None] elapsed_ms=[21.087, 21.653, 21.656, 22.862, 23.111, 23.646, 20.674, 18.051, 18.053, 17.629]
+run2_resolved_device=None
+determinism: runs=2 frames=10 identical_frame_bytes=True identical_frame_hashes=True identical_stable_info=True identical_flags=True stable_ignored_fields=elapsed_ms,refine_ms
+stop_check: last_action=STOP terminated=True truncated=False
+truncation_probe: max_steps=3 action_sequence=[0, 0, 0]
+  frame=0 action=RESET frame_index=0 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=1 action=NONE frame_index=1 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=2 action=NONE frame_index=2 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=3 action=NONE frame_index=3 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=True obs_shape=(512, 512, 3) obs_dtype=uint8
+```
+
+### Determinism, labels, and observed-only check (RTX 4060)
+
+- Refined mode: two identical runs produced identical frame bytes, frame
+  hashes, stable info, and flags (`identical_frame_bytes=True`,
+  `identical_frame_hashes=True`, `identical_stable_info=True`,
+  `identical_flags=True`); all-frames SHA256
+  `e8dcb687329ac73494894b82265c843dcac181f4fd82afc09dae1dfb9a44b039`.
+  Observations were `(512, 512, 3)` `uint8` at frame indices `0..9`.
+- Refined hole frames reported label `generated (DiT hole refinement;
+  unobserved regions synthesized, not ground truth)`, `filled=True`,
+  `reason=refined`, `num_inference_steps=4`, and (after model load)
+  `sampler=consistency`. Empty-mask frames reported `no generated region (mask
+  empty; observed geometry preserved)`, `filled=False`, `reason=mask_empty`.
+  `reward=0.0` on every step; `PICK_OBJECT` is an imagined label only
+  (`imagined_picks=1`, pose unchanged, no object state).
+- Timing: run 1 of refined mode took `10675.823 ms` total (first hole frame
+  `elapsed_ms=9958.233`, `refine_ms=459.8`, which includes lazy model/VAE load);
+  run 2 took `858.225 ms` total, with steady refined frames `99.414` to
+  `142.566 ms` elapsed and `refine_ms=30.385` to `42.118 ms`. Observed-only runs
+  took `374.579 ms` and `363.022 ms` total (about `17.4` to `25.0 ms` per
+  frame). These are single-process scripted timings, not a 30 FPS claim.
+- STOP/truncation: frame 9 action `STOP` returned `terminated=True`,
+  `truncated=False`; the separate `max_steps=3` probe returned `truncated=True`
+  at step 3 / frame index 3 with `terminated=False`.
+- Observed-only mode: `refiner=None`, `pixels_match_raw_geometry=True`,
+  `label_ok=True`; every frame reported label `observed geometry only
+  (refinement disabled; no generated pixels)`, `filled=False`,
+  `reason=observed_only`, `num_inference_steps=None`, `sampler=None`,
+  `refine_ms=None`. Two runs had identical hashes/bytes/stable info/flags;
+  all-frames SHA256
+  `181cf748145313ddcd42b70e3129955933a9644cdbab0296534db45508fa2d25`.
+- **Telemetry mismatch to report to Vinesh/Pavan:** in refined mode before the
+  first hole-triggered model load, frame 0 (`RESET`) and frame 1
+  (`MOVE_FORWARD`) reported `sampler=ddim` even though the checkpoint metadata
+  is `consistency` and the configured paired sampler is `auto` (and
+  `run1_resolved_device=cuda`). After the model loaded, frame 6 (`RESET`, mask
+  empty) reported `sampler=consistency`. The labels/pixel behavior were still
+  correct, but the early empty-mask sampler telemetry is wrong; not patched in
+  this data/docs PR because backend ownership is Vinesh's.
+
+### Labelled CPU smoke (not RTX 4060 CUDA evidence)
+
+Same command with `--device cpu` on the same WSL machine
+(`worldforge311`; `resolved_device=cpu`, GPU unused). This is a smoke check
+only and is kept separate from the RTX 4060 CUDA evidence above. Refined frame
+bytes differ across devices (CPU all-frames SHA256
+`a0f5cc858ff5ba39a044448bdb80c8b08aedf3c44c825c0938a5df55553b54c3`); each
+device is internally deterministic. Observed-only frame hashes match the CUDA
+observed-only run because rendering is CPU NumPy code.
+
+```bash
+WORLDFORGE_DIT_CHECKPOINT=models/checkpoints/dit_hm3d_cd.pt \
+WORLDFORGE_NUM_INFERENCE_STEPS=4 \
+WORLDFORGE_HISTORY_NOISE_STD=0.0 \
+WORLDFORGE_REFINEMENT_SAMPLER=auto \
+python backend/uploads/week4_render_bench/agent_rollout.py --mode both --device cpu \
+  | tee backend/uploads/week4_render_bench/agent_rollout_cpu_smoke.log
+```
+
+```text
+python=3.11.18 numpy=1.26.4 torch=2.4.1+cu121 transformers=4.57.6 gymnasium=1.4.0
+requested_device=cpu torch_cuda_available=True cuda_version=12.1
+device_name=NVIDIA GeForce RTX 4060 Laptop GPU device_total_memory_mib=8187.5
+settings: checkpoint=models/checkpoints/dit_hm3d_cd.pt num_inference_steps=4 history_noise_std=0.0 refinement_sampler=auto
+checkpoint_bytes=59237952 checkpoint_sha256=bd32c7d6050ab25ebcf7afe3c8b5d07442633eff3340aae17a5c2883522e053c
+uploads_dir=backend/uploads/week4_render_bench/agent_uploads scene_id=rollout_synthetic
+action_sequence=[1, 3, 1, 5, 0, 7, 4, 2, 6] (MOVE_FORWARD, TURN_LEFT, MOVE_FORWARD, PICK_OBJECT, NONE, RESET, TURN_RIGHT, MOVE_BACKWARD, STOP)
+seed=42 width=512 height=512 max_steps=60 repeat=2
+=== mode=refined refine=True ===
+run=1
+  frame=0 action=RESET action_index=7 step=0 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=reset terminated=reset truncated=reset label=None generated_label='no generated region (mask empty; observed geometry preserved)' filled=False reason=mask_empty pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=4 sampler=ddim seed=42 refine=True refine_ms=None elapsed_ms=23.769 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=b1402da70fa23e6d1678f26e7d9c8048501145a6268e0dfe6e030352b12d45e0
+  frame=1 action=MOVE_FORWARD action_index=1 step=1 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": -0.25} reward=0.0 terminated=False truncated=False label=None generated_label='no generated region (mask empty; observed geometry preserved)' filled=False reason=mask_empty pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=4 sampler=ddim seed=42 refine=True refine_ms=None elapsed_ms=24.338 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=70739f1a0a1b02d502c809732a56d1ee9845db533a2c492a0489d16e2564b5e5
+  frame=2 action=TURN_LEFT action_index=3 step=2 pose={"x": 0.0, "y": 0.0, "yaw": 30.0, "z": -0.25} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.339710 latent_fraction=0.386719 bbox=[0, 0, 261, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=144.483 elapsed_ms=5563.082 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=ad7b529af93f7d4d8258aa39906f9488d0d2c51a2688950da9f143384a1c3fc1
+  frame=3 action=MOVE_FORWARD action_index=1 step=3 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=98.547 elapsed_ms=842.461 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=aad60bbaf45160c471a1450bc1de19ce994ef4ee75109bca1342e1755a76adff
+  frame=4 action=PICK_OBJECT action_index=5 step=4 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label='PICK_OBJECT (imagined; no object state persisted)' generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=95.071 elapsed_ms=856.080 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=eefce41322c42e88baf1fed1fa80d8deece08359653897a98bea082a9503a3ef
+  frame=5 action=NONE action_index=0 step=5 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=89.993 elapsed_ms=840.042 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=33871db6c1e7c9d306ee590130721b4f6affa072a2fa1d5a64cc9ecd272743c1
+  frame=6 action=RESET action_index=7 step=6 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False label=None generated_label='no generated region (mask empty; observed geometry preserved)' filled=False reason=mask_empty pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=None elapsed_ms=22.158 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=b1402da70fa23e6d1678f26e7d9c8048501145a6268e0dfe6e030352b12d45e0
+  frame=7 action=TURN_RIGHT action_index=4 step=7 pose={"x": 0.0, "y": 0.0, "yaw": -30.0, "z": 0.0} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.476608 latent_fraction=0.546875 bbox=[123, 0, 512, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=104.304 elapsed_ms=863.962 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=cbcd6f1b3a5f8321432cb6d98d9dbc431e334052b28b6ce854f2d399850a4a6b
+  frame=8 action=MOVE_BACKWARD action_index=2 step=8 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": -30.0, "z": 0.21650635094610968} reward=0.0 terminated=False truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.522224 latent_fraction=0.593750 bbox=[0, 0, 512, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=93.001 elapsed_ms=859.876 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=106abcc3654f9959d69194c8499691a2a402b9c1872c182adbd43caaaa765177
+  frame=9 action=STOP action_index=6 step=9 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": -30.0, "z": 0.21650635094610968} reward=0.0 terminated=True truncated=False label=None generated_label='generated (DiT hole refinement; unobserved regions synthesized, not ground truth)' filled=True reason=refined pixel_fraction=0.522224 latent_fraction=0.593750 bbox=[0, 0, 512, 512] num_inference_steps=4 sampler=consistency seed=42 refine=True refine_ms=107.015 elapsed_ms=840.760 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=af5bee5f1058d2ef723f51454379717f906381c0390fc457e9daf2b7a36491bf
+run1_timing: total_elapsed_ms=10747.194 refine_ms=[None, None, 144.483, 98.547, 95.071, 89.993, None, 104.304, 93.001, 107.015] elapsed_ms=[23.769, 24.338, 5563.082, 842.461, 856.08, 840.042, 22.158, 863.962, 859.876, 840.76]
+run1_all_frames_sha256=a0f5cc858ff5ba39a044448bdb80c8b08aedf3c44c825c0938a5df55553b54c3
+run1_resolved_device=cpu
+run1_refiner_config={"checkpoint_path": "models/checkpoints/dit_hm3d_cd.pt", "history_noise_std": 0.0, "num_inference_steps": 4, "sampler_configured": "auto", "seed": 42}
+run2_all_frames_sha256=a0f5cc858ff5ba39a044448bdb80c8b08aedf3c44c825c0938a5df55553b54c3
+run2_timing: total_elapsed_ms=5933.979 refine_ms=[None, None, 89.426, 102.328, 86.901, 93.105, None, 77.723, 88.825, 81.362] elapsed_ms=[20.357, 22.221, 886.47, 866.747, 837.781, 835.679, 21.695, 811.343, 823.715, 799.627]
+run2_resolved_device=cpu
+determinism: runs=2 frames=10 identical_frame_bytes=True identical_frame_hashes=True identical_stable_info=True identical_flags=True stable_ignored_fields=elapsed_ms,refine_ms
+stop_check: last_action=STOP terminated=True truncated=False
+truncation_probe: max_steps=3 action_sequence=[0, 0, 0]
+  frame=0 action=RESET frame_index=0 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=1 action=NONE frame_index=1 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=2 action=NONE frame_index=2 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=3 action=NONE frame_index=3 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=True obs_shape=(512, 512, 3) obs_dtype=uint8
+=== mode=observed-only refine=False ===
+run=1
+  frame=0 action=RESET action_index=7 step=0 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=reset terminated=reset truncated=reset label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=20.432 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=b1402da70fa23e6d1678f26e7d9c8048501145a6268e0dfe6e030352b12d45e0
+  frame=1 action=MOVE_FORWARD action_index=1 step=1 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": -0.25} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=20.017 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=70739f1a0a1b02d502c809732a56d1ee9845db533a2c492a0489d16e2564b5e5
+  frame=2 action=TURN_LEFT action_index=3 step=2 pose={"x": 0.0, "y": 0.0, "yaw": 30.0, "z": -0.25} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.339710 latent_fraction=0.386719 bbox=[0, 0, 261, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=20.782 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=6b8a41195603d1d5c95d502dec13a2b8111bb3c2fd84adb9572bf090bf9e2389
+  frame=3 action=MOVE_FORWARD action_index=1 step=3 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=21.144 imagined_picks=0 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=14fda70b88888a0c1669352ad4f56de07f32403350e42d660db03493f26dff1e
+  frame=4 action=PICK_OBJECT action_index=5 step=4 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label='PICK_OBJECT (imagined; no object state persisted)' generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=21.149 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=14fda70b88888a0c1669352ad4f56de07f32403350e42d660db03493f26dff1e
+  frame=5 action=NONE action_index=0 step=5 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": 30.0, "z": -0.4665063509461097} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.301067 latent_fraction=0.312500 bbox=[0, 0, 159, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=21.396 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=14fda70b88888a0c1669352ad4f56de07f32403350e42d660db03493f26dff1e
+  frame=6 action=RESET action_index=7 step=6 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.000000 latent_fraction=0.000000 bbox=None num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=19.439 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=b1402da70fa23e6d1678f26e7d9c8048501145a6268e0dfe6e030352b12d45e0
+  frame=7 action=TURN_RIGHT action_index=4 step=7 pose={"x": 0.0, "y": 0.0, "yaw": -30.0, "z": 0.0} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.476608 latent_fraction=0.546875 bbox=[123, 0, 512, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=16.292 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=74e3923c2adc7c08d06a665cfe7586d412ce1c6722dba7adfadc5797e15051c3
+  frame=8 action=MOVE_BACKWARD action_index=2 step=8 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": -30.0, "z": 0.21650635094610968} reward=0.0 terminated=False truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.522224 latent_fraction=0.593750 bbox=[0, 0, 512, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=16.355 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=1faec2d185e01537bb4753a369b4619dd40be2b07971532032dfa264534d2711
+  frame=9 action=STOP action_index=6 step=9 pose={"x": -0.12499999999999999, "y": 0.0, "yaw": -30.0, "z": 0.21650635094610968} reward=0.0 terminated=True truncated=False label=None generated_label='observed geometry only (refinement disabled; no generated pixels)' filled=False reason=observed_only pixel_fraction=0.522224 latent_fraction=0.593750 bbox=[0, 0, 512, 512] num_inference_steps=None sampler=None seed=42 refine=False refine_ms=None elapsed_ms=16.136 imagined_picks=1 obs_shape=(512, 512, 3) obs_dtype=uint8 frame_sha256=1faec2d185e01537bb4753a369b4619dd40be2b07971532032dfa264534d2711
+run1_timing: total_elapsed_ms=341.935 refine_ms=[None, None, None, None, None, None, None, None, None, None] elapsed_ms=[20.432, 20.017, 20.782, 21.144, 21.149, 21.396, 19.439, 16.292, 16.355, 16.136]
+run1_all_frames_sha256=181cf748145313ddcd42b70e3129955933a9644cdbab0296534db45508fa2d25
+run1_resolved_device=None
+run1_refiner_config=null
+run1_observed_only: refiner=None pixels_match_raw_geometry=True label_ok=True
+run2_all_frames_sha256=181cf748145313ddcd42b70e3129955933a9644cdbab0296534db45508fa2d25
+run2_timing: total_elapsed_ms=344.578 refine_ms=[None, None, None, None, None, None, None, None, None, None] elapsed_ms=[20.75, 20.741, 20.811, 21.554, 21.566, 21.84, 19.468, 16.727, 16.821, 16.05]
+run2_resolved_device=None
+determinism: runs=2 frames=10 identical_frame_bytes=True identical_frame_hashes=True identical_stable_info=True identical_flags=True stable_ignored_fields=elapsed_ms,refine_ms
+stop_check: last_action=STOP terminated=True truncated=False
+truncation_probe: max_steps=3 action_sequence=[0, 0, 0]
+  frame=0 action=RESET frame_index=0 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=1 action=NONE frame_index=1 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=2 action=NONE frame_index=2 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=False obs_shape=(512, 512, 3) obs_dtype=uint8
+  step=3 action=NONE frame_index=3 pose={"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.0} reward=0.0 terminated=False truncated=True obs_shape=(512, 512, 3) obs_dtype=uint8
+```
+
+### Artifact checks
+
+Pre-commit check confirming only the evidence doc was modified and no rollout
+artifact was tracked:
+
+```text
+$ git check-ignore -v models/checkpoints/dit_hm3d_cd.pt backend/uploads/week4_render_bench/agent_rollout.py backend/uploads/week4_render_bench/agent_rollout_4060.log backend/uploads/week4_render_bench/agent_rollout_cpu_smoke.log
+.gitignore:26:models/checkpoints/	models/checkpoints/dit_hm3d_cd.pt
+.gitignore:31:backend/uploads/	backend/uploads/week4_render_bench/agent_rollout.py
+.gitignore:31:backend/uploads/	backend/uploads/week4_render_bench/agent_rollout_4060.log
+.gitignore:31:backend/uploads/	backend/uploads/week4_render_bench/agent_rollout_cpu_smoke.log
+
+$ git ls-files models/checkpoints backend/uploads dataset/processed/latents
+(empty)
+
+$ git status --short
+ M docs/week4/EVALUATION.md
+```
+
+### Not measured yet
+
+The tracked `scripts/check_agent_api.py` rollout (script missing at the synced
+commit; temporary harness output recorded above), long-horizon or multi-scene
+Agent API rollouts, live server/browser WebRTC integration, task
+reward/physics/object permanence, 30 FPS refined output, and cross-device
+bitwise equality of refined frames.
