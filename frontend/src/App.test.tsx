@@ -162,7 +162,11 @@ describe('WorldForge Dashboard', () => {
     )
 
     expect(screen.getByText('FPS')).toBeInTheDocument()
-    expect(screen.getByText('Latency')).toBeInTheDocument()
+    expect(screen.getByText('Action ack')).toBeInTheDocument()
+    expect(screen.getByText('Refine')).toBeInTheDocument()
+    expect(screen.getByText('Elapsed')).toBeInTheDocument()
+    expect(screen.getByText('Steps')).toBeInTheDocument()
+    expect(screen.getByText('Sampler')).toBeInTheDocument()
     expect(screen.getByText('Connection')).toBeInTheDocument()
     expect(screen.getByText('Frames')).toBeInTheDocument()
   })

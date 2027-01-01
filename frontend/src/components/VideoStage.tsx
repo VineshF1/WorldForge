@@ -176,6 +176,10 @@ function VideoStage({
         <StatsOverlay
           fps={fps}
           latencyMs={latency}
+          refineMs={frameMetadata?.refine_ms ?? null}
+          elapsedMs={frameMetadata?.elapsed_ms ?? null}
+          numInferenceSteps={frameMetadata?.num_inference_steps ?? null}
+          sampler={frameMetadata?.sampler ?? null}
           connectionState={connectionStatus}
           currentAction={currentAction}
           frameCount={frameCount}
