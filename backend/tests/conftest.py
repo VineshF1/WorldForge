@@ -47,3 +47,4 @@ def _clear_active_scene():
     yield
     clear_active_scene()
     signaling._scene_tracks.clear()
+    signaling._observed_tracks.clear()

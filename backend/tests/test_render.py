@@ -1,11 +1,13 @@
 import asyncio
 import math
+import threading
 import time
 from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 import pytest
+from aiortc.mediastreams import MediaStreamError
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -13,7 +15,9 @@ import backend.app.render as render_module
 from backend.app.actions import ActionQueue
 from backend.app.active_scene import get_active_scene_id, set_active_scene
 from backend.app.config import get_settings
+from backend.app.hole_mask import pixel_hole_mask
 from backend.app.main import app
+from backend.app.refinement import PENDING_LABEL, RefinedFrame
 from backend.app.render import (
     FPS,
     HEIGHT,
@@ -21,6 +25,7 @@ from backend.app.render import (
     TURN_DEGREES,
     WIDTH,
     CameraPose,
+    ObservedGeometryTrack,
     SceneGeometry,
     SceneVideoTrack,
     build_scene_track,
@@ -245,6 +250,252 @@ def test_track_applies_queued_actions_once_per_frame(built_scene):
     asyncio.run(step())
     assert track.camera_pose.position == pytest.approx((0.0, 0.0, 0.0))
     assert track.camera_pose.yaw_degrees == pytest.approx(0.0)
+
+
+class _GeneratedFillRefiner:
+    """Paint holes with a sentinel so generated pixels cannot be missed."""
+
+    def __init__(self) -> None:
+        self.sentinel = np.array([255, 0, 255], dtype=np.uint8)
+        self.refine_calls = 0
+
+    def _metadata(self, action, holes, *, filled, reason):
+        return {
+            "action": action,
+            "generated": {
+                "label": PENDING_LABEL if not filled else "generated sentinel",
+                "filled": filled,
+                "reason": reason,
+                "pixel_fraction": float(holes.mean()),
+                "latent_fraction": float(holes.mean()),
+                "bbox": None,
+                "latent_cells": 0,
+                "detail": None,
+            },
+            "num_inference_steps": 1,
+            "sampler": "ddim",
+        }
+
+    def quick_result(self, rendered_rgb, action, *, pixel_mask=None):
+        holes = pixel_hole_mask(rendered_rgb)
+        return RefinedFrame(
+            frame=rendered_rgb.copy(),
+            pixel_hole_mask=holes,
+            latent_hole_mask=holes.copy(),
+            generated_mask=np.zeros_like(holes),
+            metadata=self._metadata(
+                action,
+                holes,
+                filled=False,
+                reason="mask_empty" if not holes.any() else "refining",
+            ),
+        )
+
+    def refine(self, rendered_rgb, action, *, pixel_mask=None):
+        self.refine_calls += 1
+        holes = pixel_hole_mask(rendered_rgb)
+        frame = rendered_rgb.copy()
+        frame[holes] = self.sentinel
+        return RefinedFrame(
+            frame=frame,
+            pixel_hole_mask=holes,
+            latent_hole_mask=holes.copy(),
+            generated_mask=holes.copy(),
+            metadata=self._metadata(
+                action, holes, filled=True, reason="refined"
+            ),
+        )
+
+    def failure_result(self, rendered_rgb, action, detail, *, pixel_mask=None):
+        return self.quick_result(rendered_rgb, action)
+
+
+def _plane_geometry(n: int = 48, extent: float = 1.8, depth: float = -2.0):
+    lin = np.linspace(-extent, extent, n, dtype=np.float32)
+    yy, xx = np.meshgrid(lin, lin, indexing="ij")
+    positions = np.stack(
+        [xx.ravel(), yy.ravel(), np.full(n * n, depth, dtype=np.float32)],
+        axis=1,
+    )
+    colors = np.tile(np.array([220, 180, 140], dtype=np.uint8), (n * n, 1))
+    return SceneGeometry(positions, colors, 60.0, grid=(n, n))
+
+
+def test_observed_track_matches_geometry_and_mirrors_actions():
+    geometry = _plane_geometry()
+    queue = ActionQueue()
+    refiner = _GeneratedFillRefiner()
+    primary = SceneVideoTrack(
+        geometry, queue, width=96, height=64, fps=1000, refiner=refiner
+    )
+    observed = primary.build_observed_track()
+    assert isinstance(observed, ObservedGeometryTrack)
+
+    async def grab(track):
+        frame = await track.recv()
+        return frame, np.asarray(frame.to_image())
+
+    async def scenario():
+        try:
+            primary_frame, _ = await grab(primary)
+            observed_frame, observed_arr = await grab(observed)
+            assert (observed_frame.width, observed_frame.height) == (96, 64)
+            assert observed_frame.time_base == Fraction(1, 1000)
+            assert observed_frame.pts == primary_frame.pts == 0
+            assert np.array_equal(
+                observed_arr, geometry.render(primary.camera_pose, 96, 64)
+            )
+
+            queue.submit("MOVE_FORWARD", 1)
+            await grab(primary)
+            assert primary.camera_pose.z == pytest.approx(-MOVE_STEP_M)
+            queue.submit("TURN_LEFT", 2)
+            await grab(primary)
+            assert primary.camera_pose.yaw_degrees == pytest.approx(
+                TURN_DEGREES
+            )
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if (
+                    primary.last_metadata is not None
+                    and primary.last_metadata["generated"]["reason"] == "refined"
+                ):
+                    break
+                await grab(primary)
+                await asyncio.sleep(0.01)
+            assert refiner.refine_calls == 1
+            assert queue.next() is None
+            raw = geometry.render(primary.camera_pose, 96, 64)
+            holes = pixel_hole_mask(raw)
+            assert holes.any()
+            refined = primary.last_refinement.frame
+            assert np.all(refined[holes] == refiner.sentinel)
+            assert not np.array_equal(refined, raw)
+
+            _, observed_arr = await grab(observed)
+            assert np.array_equal(observed_arr, raw)
+            assert not np.any(
+                np.all(observed_arr == refiner.sentinel, axis=-1)
+            )
+            assert refiner.refine_calls == 1
+
+            queue.submit("RESET", 3)
+            await grab(primary)
+            _, observed_arr = await grab(observed)
+            assert primary.camera_pose.position == pytest.approx((0.0, 0.0, 0.0))
+            assert primary.camera_pose.yaw_degrees == pytest.approx(0.0)
+            assert np.array_equal(
+                observed_arr, geometry.render(CameraPose(), 96, 64)
+            )
+            assert queue.next() is None
+        finally:
+            observed.stop()
+            primary.stop()
+
+        with pytest.raises(MediaStreamError):
+            await observed.recv()
+        with pytest.raises(MediaStreamError):
+            await primary.recv()
+
+    asyncio.run(scenario())
+
+
+class _BlockingFillRefiner(_GeneratedFillRefiner):
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def refine(self, rendered_rgb, action, *, pixel_mask=None):
+        self.started.set()
+        assert self.release.wait(5.0)
+        return super().refine(rendered_rgb, action, pixel_mask=pixel_mask)
+
+
+def test_reset_discards_in_flight_refinement_result():
+    geometry = _plane_geometry()
+    queue = ActionQueue()
+    refiner = _BlockingFillRefiner()
+    track = SceneVideoTrack(
+        geometry, queue, width=64, height=64, fps=1000, refiner=refiner
+    )
+    try:
+        asyncio.run(track.recv())
+        queue.submit("TURN_LEFT", 1)
+        asyncio.run(track.recv())
+        assert refiner.started.wait(5.0)
+        assert track._worker_active
+
+        queue.submit("RESET", 2)
+        asyncio.run(track.recv())
+        assert track.camera_pose.yaw_degrees == pytest.approx(0.0)
+        refiner.release.set()
+
+        deadline = time.monotonic() + 5.0
+        while track._worker_active and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not track._worker_active
+        assert track._completed_results == {}
+        assert track._pending_job is None
+    finally:
+        refiner.release.set()
+        track.stop()
+
+
+def test_post_reset_refinement_job_is_adopted_not_dropped():
+    geometry = _plane_geometry()
+    queue = ActionQueue()
+    refiner = _BlockingFillRefiner()
+    track = SceneVideoTrack(
+        geometry, queue, width=64, height=64, fps=1000, refiner=refiner
+    )
+    try:
+        asyncio.run(track.recv())
+        queue.submit("TURN_LEFT", 1)
+        asyncio.run(track.recv())
+        assert refiner.started.wait(5.0)
+
+        queue.submit("RESET", 2)
+        asyncio.run(track.recv())
+        queue.submit("TURN_LEFT", 3)
+        asyncio.run(track.recv())
+        assert track._pending_job is not None
+
+        refiner.release.set()
+        deadline = time.monotonic() + 5.0
+        while (
+            (track._worker_active or not track._completed_results)
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+
+        assert not track._worker_active
+        assert refiner.refine_calls == 2
+        assert len(track._completed_results) == 1
+        assert next(iter(track._completed_results)) == (
+            0.0,
+            0.0,
+            0.0,
+            TURN_DEGREES,
+            "TURN_LEFT",
+        )
+        asyncio.run(track.recv())
+        assert track.last_metadata["generated"]["reason"] == "refined"
+    finally:
+        refiner.release.set()
+        track.stop()
+
+
+def test_observed_track_stops_when_primary_stops():
+    geometry = _plane_geometry()
+    primary = SceneVideoTrack(
+        geometry, ActionQueue(), width=32, height=32, fps=1000
+    )
+    observed = primary.build_observed_track()
+    primary.stop()
+    assert observed.stopped
+    with pytest.raises(MediaStreamError):
+        asyncio.run(observed.recv())
 
 
 def test_scene_track_is_used_when_active_and_dummy_falls_back(tmp_path, built_scene):

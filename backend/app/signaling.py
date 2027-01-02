@@ -12,12 +12,15 @@ from pydantic import BaseModel
 from .actions import ActionQueue
 from .active_scene import clear_active_scene, get_active_scene_id
 from .config import get_settings
-from .render import SceneVideoTrack, build_scene_track
+from .render import ObservedGeometryTrack, SceneVideoTrack, build_scene_track
 from .scene_storage import delete_scene_uploads
 from .tracks import DummyVideoTrack
 
+COMPARE_MODE = "compare"
+
 _peer_connections: set[RTCPeerConnection] = set()
 _scene_tracks: set[SceneVideoTrack] = set()
+_observed_tracks: set[ObservedGeometryTrack] = set()
 
 
 def _release_track(
@@ -27,6 +30,9 @@ def _release_track(
     if track is None:
         return
     track.stop()
+    if isinstance(track, ObservedGeometryTrack):
+        _observed_tracks.discard(track)
+        return
     if not isinstance(track, SceneVideoTrack):
         return
     _scene_tracks.discard(track)
@@ -43,8 +49,11 @@ def _release_track(
 
 def stop_scene_tracks(scene_id: str) -> None:
     """Stop registered renderer tracks for a scene before its upload is deleted."""
+    matching_observed = [
+        track for track in _observed_tracks if track.scene_id == scene_id
+    ]
     matching = [track for track in _scene_tracks if track.scene_id == scene_id]
-    for track in matching:
+    for track in matching_observed + matching:
         _release_track(track, cleanup_session=False)
 
 
@@ -60,14 +69,18 @@ def validate_offer_sdp(value: str) -> None:
         raise ValueError("SDP has no media sections")
 
 
+def video_section_count(value: str) -> int:
+    description = aio_sdp.SessionDescription.parse(value)
+    return sum(1 for section in description.media if section.kind == "video")
+
+
 def offers_video(value: str) -> bool:
     """True when the offer has a video section to attach the dummy track to.
 
     A datachannel-only offer must not gain one: an answer may not add media
     sections, and aiortc raises when it tries.
     """
-    description = aio_sdp.SessionDescription.parse(value)
-    return any(section.kind == "video" for section in description.media)
+    return video_section_count(value) > 0
 
 
 def video_track_for(
@@ -147,14 +160,25 @@ def attach_frame_metadata(track: SceneVideoTrack, channel: Any) -> None:
         track.set_frame_callback(None)
 
 
-async def handle_offer(request: OfferRequest) -> dict[str, str]:
+async def handle_offer(
+    request: OfferRequest, *, mode: str | None = None
+) -> dict[str, str]:
     validate_offer_sdp(request.sdp)
+    compare = mode == COMPARE_MODE
+    if compare and video_section_count(request.sdp) < 2:
+        raise ValueError(
+            "compare mode requires an offer with at least two video sections"
+        )
 
     pc = RTCPeerConnection()
     queue = ActionQueue()
     track = video_track_for(request.sdp, queue)
+    observed: ObservedGeometryTrack | None = None
     if isinstance(track, SceneVideoTrack):
         _scene_tracks.add(track)
+        if compare:
+            observed = track.build_observed_track()
+            _observed_tracks.add(observed)
     _peer_connections.add(pc)
     session_started = False
 
@@ -165,6 +189,8 @@ async def handle_offer(request: OfferRequest) -> dict[str, str]:
             session_started = True
         if pc.connectionState in {"failed", "closed", "disconnected"}:
             rendered = isinstance(track, SceneVideoTrack) and track.frames_sent > 0
+            if observed is not None:
+                _release_track(observed, cleanup_session=False)
             _release_track(
                 track, cleanup_session=session_started or rendered
             )
@@ -196,11 +222,15 @@ async def handle_offer(request: OfferRequest) -> dict[str, str]:
         )
         if track is not None:
             pc.addTrack(track)
+        if observed is not None:
+            pc.addTrack(observed)
         answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)
         negotiated = True
     finally:
         if not negotiated:
+            if observed is not None:
+                _release_track(observed, cleanup_session=False)
             _release_track(track, cleanup_session=False)
             _peer_connections.discard(pc)
             await pc.close()
@@ -214,5 +244,7 @@ async def close_all_peer_connections() -> None:
     await asyncio.gather(
         *(pc.close() for pc in connections), return_exceptions=True
     )
+    for track in list(_observed_tracks):
+        _release_track(track, cleanup_session=False)
     for track in list(_scene_tracks):
         _release_track(track, cleanup_session=False)

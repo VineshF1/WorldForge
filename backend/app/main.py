@@ -71,9 +71,9 @@ def create_app() -> FastAPI:
         }
 
     @app.post("/offer")
-    async def offer(request: OfferRequest) -> dict[str, str]:
+    async def offer(request: OfferRequest, mode: str | None = None) -> dict[str, str]:
         try:
-            return await handle_offer(request)
+            return await handle_offer(request, mode=mode)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
