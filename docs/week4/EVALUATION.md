@@ -484,20 +484,17 @@ unavailable-fixture shell rather than observed geometry (defect detailed
 below), so the requested observed-pane-follows-camera behavior could not be
 observed in the browser.
 
-### Tree, plan files, host, and browser
+### Tree, host, and browser
 
-`Bhargav` was fast-forwarded to `origin/main`
+The capture tree was `origin/main`
 `e058e264f7a4781b2d537ebadcc1feee4d2cb9b7892d85c62d320124fc4fe63e`
 (merge of PR #82 after PR #83 and PR #81). `git status --short` was empty before
 this evidence edit. This tree includes `ComparisonStage.tsx` in `App.tsx` and
 the frontend label tests, but `App.tsx` passes only `imaginedWorld` to
-`ComparisonStage`; the `observedFixture` prop is not wired. No
-`team/week4/WEEK4_PLAN.md` or `team/week4/prompts/` directory exists in the
-shared parent `team/` folder (only `week1`-`week3`, `contracts.md`, and
-`WORKFLOW.md` are present), and no `WEEK4_PLAN.md` file was found anywhere in
-this checkout (`docs/week4/` contains only `EVALUATION.md`), so this run uses
-the task prompt and the Day 20/Day 23 evidence format. No tracked backend or
-frontend code was edited.
+`ComparisonStage`; the `observedFixture` prop is not wired. PR #84 later landed
+the backend observed comparison stream (`ObservedGeometryTrack`, `mode=compare`)
+on `main` at `21da40d9d691ec2590e72705beca6761cf573accfe0833d84523dd5d09bae8ee`;
+this capture predates it. No tracked backend or frontend code was edited.
 
 ```text
 verification_commit=e058e264f7a4781b2d537ebadcc1feee4d2cb9b7892d85c62d320124fc4fe63e
@@ -515,7 +512,6 @@ transformers=4.57.6
 numpy=1.26.4
 cuda_available=True
 cuda_version=12.1
-browser_path=C:\Program Files\Google\Chrome\Application\chrome.exe
 browser_name=Google Chrome
 browser_version=159.0.8154.113
 browser_headless=True
@@ -582,11 +578,12 @@ the WSL2 backend/Vite servers started with the paired env):
 python backend/uploads/day24_comparison/day24_capture.py
 ```
 
-Backend action checks on the RTX 4060 WSL2 host (the script uploads the same
-synthetic PNG for the `--video` active-scene check, then cleans up):
+Backend action checks on the RTX 4060 WSL2 host (run from the repo root; the
+script uploads the same synthetic PNG for the `--video` active-scene check,
+then cleans up):
 
 ```bash
-wsl.exe -d Ubuntu-22.04 -- bash /mnt/c/Users/vasak/OneDrive/Desktop/WordForge/Bhargav/backend/uploads/day24_comparison/day24_checks.sh
+bash backend/uploads/day24_comparison/day24_checks.sh
 ```
 
 ### Real browser flow and action observations
@@ -664,17 +661,19 @@ network saw `POST /api/scenes 200`, `GET /api/config 200`, scene asset GETs
 ### Defects found (owners to notify)
 
 1. **Observed pane is not wired to observed geometry (owner: Omkarnadh frontend
-   integration; Vinesh backend/observed stream wiring).** `App.tsx` renders
+   integration).** `App.tsx` renders
    `<ComparisonStage imaginedWorld={...} />` without `observedFixture`, so the
    left `Ground Truth` pane only shows `Observed fixture unavailable` /
    `Unobserved holes remain unfilled until fixture-based observed content is
    provided.` It has no canvas/video/image and its crop is pixel-identical
    across all actions. The merged backend test
    `test_observed_pane_separation_and_renderer_only_follower_with_student` only
-   exercises a renderer-only geometry follower directly; no signaling/frontend
-   observed stream is wired. Therefore the browser capture cannot demonstrate
-   unfilled observed holes following the same camera actions; this is a
-   blocker for the Day 24 comparison-view acceptance criterion.
+   exercises a renderer-only geometry follower directly. PR #84 added the
+   backend observed stream (`ObservedGeometryTrack`, `mode=compare`) after this
+   capture tree, but the frontend does not use it yet. Therefore the browser
+   capture cannot demonstrate unfilled observed holes following the same camera
+   actions; this is a blocker for the Day 24 comparison-view acceptance
+   criterion.
 2. **Generated-region label overlaps the stats overlay in the imagined pane
    (owner: Omkarnadh frontend).** At 1280x900, the pane width is 450.25px
    (`stageFrame` 448.25px). In `02_turn_left` (and the other generated states),
@@ -737,15 +736,14 @@ $ git status --short
 
 ### Blockers and not measured
 
-- Left observed geometry is not rendered or wired to the WebRTC stream in this
-  tree; the observed pane only shows the static unavailable-fixture fallback, so
-  observed-hole-following-camera behavior remains unverified in the browser
-  pending Omkarnadh/Vinesh's fixture/stream integration.
+- Left observed geometry is not rendered or wired to the WebRTC stream in the
+  captured tree; the observed pane only shows the static unavailable-fixture
+  fallback, so observed-hole-following-camera behavior remains unverified in the
+  browser pending frontend wiring to the backend comparison stream.
 - The generated-region label overlaps the stats overlay at 1280x900 (20110 px²
   overlap), so the clean two-pane label layout is not accepted until fixed.
 - `PICK_OBJECT` frame metadata lacks the pick action label despite an accepted
   ack and UI readout.
 - No manual visual QC was performed (automated-only capture); no video recording
   was made (PNG viewport screenshots + JSON evidence only); no additional
-  viewports were captured; no git push or PR was created for this Day 24 work
-  (held per instruction).
+  viewports were captured.
