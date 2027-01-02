@@ -1589,4 +1589,219 @@ def test_observed_pane_separation_and_renderer_only_follower_with_student():
         track.stop()
 
 
+def test_configured_fps_bounded_queue_and_cache_with_observed_track():
+    """Configured width/height/fps reach primary and observed tracks without unbounded
+    refinement queueing or cache growth, while labels stay truthful across ticks."""
+    from fractions import Fraction
+
+    pytest.importorskip("torch")
+    from models.dit.refine import GENERATED_REGION_LABEL
+
+    model, _, _ = _tiny_refiner()
+    model.refinement_sampler = "consistency"
+    model.consistency_sigma_data = 0.7
+
+    first_started = threading.Event()
+    first_release = threading.Event()
+    refine_calls: list[str] = []
+
+    student_refiner = HoleRefiner(
+        model=model,
+        vae=_FakeVAE(),
+        num_inference_steps=4,
+        history_noise_std=0.0,
+        sampler="auto",
+        seed=42,
+    )
+    orig_refine = student_refiner.refine
+
+    def gated_refine(rendered_rgb, action, *, pixel_mask=None):
+        refine_calls.append(action)
+        if len(refine_calls) == 1:
+            first_started.set()
+            assert first_release.wait(timeout=15.0)
+        return orig_refine(rendered_rgb, action, pixel_mask=pixel_mask)
+
+    student_refiner.refine = gated_refine  # type: ignore[method-assign]
+    geometry = _plane_geometry()
+    queue = ActionQueue()
+    track = SceneVideoTrack(
+        geometry, queue, width=96, height=96, fps=30, refiner=student_refiner
+    )
+    observed = track.build_observed_track()
+
+    try:
+        p0 = asyncio.run(track.recv())
+        o0 = asyncio.run(observed.recv())
+        assert (p0.width, p0.height, p0.time_base) == (96, 96, Fraction(1, 30))
+        assert (o0.width, o0.height, o0.time_base) == (96, 96, Fraction(1, 30))
+        assert track.last_metadata["generated"]["reason"] == "mask_empty"
+        assert track.last_metadata["generated"]["label"] == NO_HOLE_LABEL
+
+        # First hole pose blocks worker; subsequent rapid moves coalesce in _pending_job
+        # (single slot, never an unbounded queue).
+        queue.submit("TURN_LEFT", 1)
+        asyncio.run(track.recv())
+        assert first_started.wait(timeout=15.0)
+        assert track.last_metadata["generated"]["reason"] == "refining"
+        assert track.last_metadata["generated"]["label"] == PENDING_LABEL
+
+        for seq in range(2, 10):
+            queue.submit("MOVE_FORWARD" if seq % 2 == 0 else "TURN_LEFT", seq)
+            asyncio.run(track.recv())
+            assert track._pending_job is not None
+            assert track.last_metadata["generated"]["reason"] == "refining"
+            assert track.last_metadata["generated"]["label"] == PENDING_LABEL
+
+        first_release.set()
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            asyncio.run(track.recv())
+            if track.last_metadata["generated"]["reason"] == "refined":
+                break
+            time.sleep(0.01)
+
+        assert len(refine_calls) == 2
+        assert track.last_metadata["generated"]["filled"] is True
+        assert track.last_metadata["generated"]["label"] == GENERATED_REGION_LABEL
+        assert track.last_metadata["sampler"] == "consistency"
+        assert track.last_metadata["num_inference_steps"] == 4
+
+        # Step through >16 unique poses and confirm _completed_results stays bounded <= 16.
+        for seq in range(10, 32):
+            queue.submit("MOVE_FORWARD", seq)
+            asyncio.run(track.recv())
+            done_deadline = time.monotonic() + 10.0
+            while track._worker_active and time.monotonic() < done_deadline:
+                time.sleep(0.005)
+            assert len(track._completed_results) <= 16
+
+        # Observed comparison track at 30 FPS stays unrefined at current pose.
+        obs_frame = asyncio.run(observed.recv())
+        assert (obs_frame.width, obs_frame.height) == (96, 96)
+        raw = geometry.render(track.camera_pose, 96, 96)
+        assert np.array_equal(np.asarray(obs_frame.to_image()), raw)
+
+        # RESET increments _refinement_generation and clears cached refinement state.
+        gen_before = track._refinement_generation
+        queue.submit("RESET", 99)
+        asyncio.run(track.recv())
+        assert track._refinement_generation == gen_before + 1
+        assert track._completed_results == {}
+        assert track._pending_job is None
+    finally:
+        first_release.set()
+        observed.stop()
+        track.stop()
+
+
+def test_official_student_env_pairing_and_mispaired_error(tmp_path, monkeypatch):
+    """Official consistency student env (steps=4, noise=0.0, sampler=auto) passes and
+    mis-paired student+steps=8 raises RefinementPairingError through build_scene_track."""
+    torch = pytest.importorskip("torch")
+    from backend.app.config import get_settings
+    from models.dit.train import train_dit
+    from models.dit.train_consistency import distill_consistency
+    from models.vae.latent_io import save_latents
+
+    scene_id = _write_renderable_scene(tmp_path / "uploads")
+    ep_path = tmp_path / "ep_1001.npz"
+    rng = np.random.default_rng(42)
+    save_latents(
+        ep_path,
+        rng.standard_normal((8, 4, 16, 16), dtype=np.float32),
+        np.arange(8, dtype=np.int64) % 8,
+        np.arange(8, dtype=np.int64),
+        0.18215,
+        "stabilityai/sd-vae-ft-mse",
+        "ep_1001",
+    )
+    teacher_ckpt = tmp_path / "teacher" / "dit_hm3d.pt"
+    train_dit(
+        [ep_path],
+        steps=1,
+        batch_size=2,
+        seed=42,
+        device="cpu",
+        hidden_dim=32,
+        depth=1,
+        num_heads=4,
+        out_dir=teacher_ckpt.parent,
+        checkpoint_name=teacher_ckpt.name,
+    )
+    student_ckpt = tmp_path / "student" / "dit_hm3d_cd.pt"
+    distill_consistency(
+        teacher_ckpt,
+        [ep_path],
+        steps=1,
+        batch_size=2,
+        lr=1e-3,
+        seed=42,
+        n_timesteps=3,
+        device="cpu",
+        out_dir=student_ckpt.parent,
+        checkpoint_name=student_ckpt.name,
+    )
+
+    class _FakeAE:
+        def to(self, _device):
+            return self
+
+        def eval(self):
+            return self
+
+        def encode(self, x):
+            return types.SimpleNamespace(
+                latent_dist=types.SimpleNamespace(
+                    mode=lambda: torch.zeros((x.shape[0], 4, 16, 16), dtype=x.dtype)
+                )
+            )
+
+        def decode(self, z):
+            return types.SimpleNamespace(
+                sample=torch.zeros((z.shape[0], 3, 128, 128), dtype=z.dtype)
+            )
+
+    monkeypatch.setattr(
+        "models.vae.sdvae.AutoencoderKL.from_pretrained",
+        lambda *_args, **_kwargs: _FakeAE(),
+    )
+    monkeypatch.setattr(refinement_module, "_ENGINE_CACHE", {})
+
+    monkeypatch.setenv("WORLDFORGE_DIT_CHECKPOINT", str(student_ckpt))
+    monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "4")
+    monkeypatch.setenv("WORLDFORGE_HISTORY_NOISE_STD", "0.0")
+    monkeypatch.setenv("WORLDFORGE_REFINEMENT_SAMPLER", "auto")
+    get_settings.cache_clear()
+    try:
+        track = build_scene_track(scene_id, tmp_path / "uploads", ActionQueue())
+        assert track is not None
+        track._refiner.preload()
+        assert track._refiner._configured_sampler() == "consistency"
+        assert track._refiner.num_inference_steps == 4
+        assert track._refiner.history_noise_std == 0.0
+        refined = track._refiner.refine(_frame_with_right_hole(), "TURN_LEFT")
+        assert refined.metadata["sampler"] == "consistency"
+        assert refined.metadata["num_inference_steps"] == 4
+        assert refined.metadata["generated"]["filled"] is True
+        track.stop()
+
+        # Mis-paired student + 8 steps is rejected via RefinementPairingError.
+        monkeypatch.setenv("WORLDFORGE_NUM_INFERENCE_STEPS", "8")
+        get_settings.cache_clear()
+        mispaired_track = build_scene_track(
+            scene_id, tmp_path / "uploads", ActionQueue()
+        )
+        assert mispaired_track is not None
+        with pytest.raises(
+            refinement_module.RefinementPairingError,
+            match="requires num_inference_steps=4",
+        ):
+            mispaired_track._refiner.preload()
+        mispaired_track.stop()
+    finally:
+        get_settings.cache_clear()
+
+
+
 
