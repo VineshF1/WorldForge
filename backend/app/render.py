@@ -63,6 +63,7 @@ __all__ = [
     "TURN_DEGREES",
     "WIDTH",
     "CameraPose",
+    "ObservedGeometryTrack",
     "SceneGeometry",
     "SceneVideoTrack",
     "build_scene_track",
@@ -111,10 +112,30 @@ class SceneVideoTrack(VideoStreamTrack):
         self._completed_results: dict[
             tuple[float, float, float, float, str], RefinedFrame
         ] = {}
+        self._refinement_generation = 0
 
     @property
     def camera_pose(self) -> CameraPose:
         return self._pose
+
+    def camera_pose_snapshot(self) -> CameraPose:
+        """Copy the current pose for rendering off the event-loop thread."""
+        pose = self._pose
+        return CameraPose(pose.x, pose.y, pose.z, pose.yaw_degrees)
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped
+
+    def build_observed_track(self) -> ObservedGeometryTrack:
+        """Create the unrefined comparison follower synced to this track."""
+        return ObservedGeometryTrack(
+            self._geometry,
+            self,
+            width=self._width,
+            height=self._height,
+            fps=self._fps,
+        )
 
     @property
     def scene_id(self) -> str | None:
@@ -165,6 +186,8 @@ class SceneVideoTrack(VideoStreamTrack):
         pre-RESET geometry/context, so stale refinement context is never reused.
         """
         with self._refine_lock:
+            self._refinement_generation += 1
+            self._worker_job_key = None
             self._completed_results.clear()
             self._pending_job = None
 
@@ -229,10 +252,11 @@ class SceneVideoTrack(VideoStreamTrack):
                 return None
             self._worker_active = True
             self._worker_job_key = job_key
+            generation = self._refinement_generation
 
         threading.Thread(
             target=self._run_refinement_worker,
-            args=(job_key, rendered.copy(), action),
+            args=(job_key, rendered.copy(), action, generation),
             daemon=True,
         ).start()
         return None
@@ -242,6 +266,7 @@ class SceneVideoTrack(VideoStreamTrack):
         job_key: tuple[float, float, float, float, str],
         rendered: np.ndarray,
         action: str,
+        generation: int,
     ) -> None:
         while True:
             try:
@@ -257,6 +282,19 @@ class SceneVideoTrack(VideoStreamTrack):
                     self._worker_active = False
                     self._worker_job_key = None
                     return
+                if generation != self._refinement_generation:
+                    # RESET happened while this fill was running; drop it and
+                    # only continue with a job queued after the RESET.
+                    job = self._pending_job
+                    self._pending_job = None
+                    if job is None:
+                        self._worker_active = False
+                        self._worker_job_key = None
+                        return
+                    job_key, rendered, action = job
+                    generation = self._refinement_generation
+                    self._worker_job_key = job_key
+                    continue
                 self._completed_results[job_key] = result
                 if len(self._completed_results) > 16:
                     oldest = next(iter(self._completed_results))
@@ -296,6 +334,77 @@ class SceneVideoTrack(VideoStreamTrack):
         frame = VideoFrame.from_image(image)
         frame.pts = self._index
         frame.time_base = Fraction(1, self._fps)
+        return frame
+
+
+class ObservedGeometryTrack(VideoStreamTrack):
+    """Render observed geometry for the side-by-side comparison pane.
+
+    Mirrors the primary :class:`SceneVideoTrack` pose at the same width,
+    height and FPS, and calls :meth:`SceneGeometry.render` directly. It never
+    reads the action queue or touches a refiner, so its frames contain only
+    observed pixels with holes left unfilled.
+    """
+
+    def __init__(
+        self,
+        geometry: SceneGeometry,
+        primary: SceneVideoTrack,
+        *,
+        width: int = WIDTH,
+        height: int = HEIGHT,
+        fps: int = FPS,
+    ) -> None:
+        super().__init__()
+        self._geometry = geometry
+        self._primary = primary
+        self._width = width
+        self._height = height
+        self._fps = fps
+        self._index = 0
+        self._started: float | None = None
+        self._stopped = False
+
+    @property
+    def camera_pose(self) -> CameraPose:
+        return self._primary.camera_pose
+
+    @property
+    def scene_id(self) -> str | None:
+        return self._primary.scene_id
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped or self._primary.stopped
+
+    def stop(self) -> None:
+        self._stopped = True
+
+    async def recv(self) -> VideoFrame:
+        if self.stopped:
+            raise MediaStreamError
+
+        if self._started is None:
+            self._started = time.monotonic()
+
+        delay = self._started + self._index / self._fps - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
+
+        if self.stopped:
+            raise MediaStreamError
+
+        pose = self._primary.camera_pose_snapshot()
+        rendered = await asyncio.to_thread(
+            self._geometry.render, pose, self._width, self._height
+        )
+        if self.stopped:
+            raise MediaStreamError
+
+        frame = VideoFrame.from_image(Image.fromarray(rendered))
+        frame.pts = self._index
+        frame.time_base = Fraction(1, self._fps)
+        self._index += 1
         return frame
 
 
