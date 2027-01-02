@@ -257,3 +257,113 @@ guaranteed 100 ms / 10 FPS action loop; the browser stream itself runs at 10 FPS
 - **CPU fallback gate**: out of scope (production/testing is RTX 4060 only); repo tests run on tiny CPU synthetic models.
 - **Manual visual QC & steady-state RTT**: manual visual QC covers only the 3 PR #69 captures (not a manual human interactive browser session, non-Chromium/mobile browsers, or the Day 20 15-run matrix); steady-state browser RTT uses the wired `HoleRefiner` benchmark rather than the live probe's cold first turn.
 - **Checkpoint handoff**: `dit_hm3d.pt` and `dit_hm3d_cd.pt` stay local/gitignored under `models/checkpoints/` and are not committed; distribution remains an open lead decision (`models/dit/train_consistency.py` + metadata is the reproduce path).
+
+## 9. Week 4 Draft Notes — Headless Adapter, Async Cadence & Observed Separation
+
+Week 4 extends the frozen Week 3 consistency-student path without changing the
+model architecture, latent contract `(4, 16, 16)`, canonical actions `0..7`, or
+checkpoint training recipe.
+
+### Headless Refinement Adapter & Pairing (`models/dit/headless.py`, `backend/app/agent_api.py`)
+
+- `HeadlessRefinementAdapter` wraps `backend.app.refinement.HoleRefiner` and
+  `models.dit.refine.refine_latents` for headless `WorldForgeEnv` and offline
+  rollout harnesses without duplicating sampler or masking logic.
+- **Pairing rules enforced across headless and live paths**:
+  - Official consistency student (`dit_hm3d_cd.pt`):
+    `WORLDFORGE_NUM_INFERENCE_STEPS=4`, `WORLDFORGE_HISTORY_NOISE_STD=0.0`,
+    `WORLDFORGE_REFINEMENT_SAMPLER=auto` -> resolves to `consistency`.
+  - Legacy teacher fallback (`dit_hm3d.pt`): `num_inference_steps=8`,
+    `history_noise_std=0.0`, `sampler="auto"` -> resolves to `ddim`.
+  - `models.dit.refine.refine_latents` and `Settings.num_inference_steps` keep
+    the safe `8`-step fallback default; official student paths set `steps=4`
+    explicitly. Mis-paired configurations (`student + 8`, `student + 3`,
+    `teacher + 4`) raise `RefinementPairingError`.
+- **Modes & fallbacks**:
+  - `refine=False` (observed-only mode) never instantiates `HoleRefiner` or runs
+    `ActionConditionedDiT`; every pixel matches raw `SceneGeometry.render`, holes
+    remain painted `(12, 13, 14)`, `generated_mask` is all `False`, and
+    metadata records `reason="observed_only"`, `filled=False`,
+    `num_inference_steps=None`, `sampler=None`, and
+    `label="observed geometry only (refinement disabled; no generated pixels)"`.
+  - Absent checkpoints return the observed frame with `filled=False` and
+    `reason="model_unavailable"` (`MODEL_UNAVAILABLE_LABEL`) rather than
+    crashing or faking fills.
+- **Determinism**: fixed `seed`, fixture scene, and action sequence produce
+  byte-identical frames, masks, and stable metadata (excluding wall-clock
+  `elapsed_ms` and `refine_ms`). Verified on RTX 4060 CUDA and CPU synthetic
+  runs in `docs/week4/EVALUATION.md` (CPU and CUDA refined outputs match
+  internally per device and are not bitwise equal across devices).
+
+### Async Cadence at Higher Geometry FPS (`backend/app/render.py`)
+
+Measured RTX 4060 facts from `docs/models/DIT.md` §7 and `docs/week4/EVALUATION.md`:
+
+| Path / Component | Host / Resolution | Measured Latency / Cadence | Source |
+|---|---|---|---:|
+| Geometry `SceneGeometry.render` + `pixel_hole_mask` | 4060 host (CPU NumPy), `512x512` | `26.117 ms` p50, `32.888 ms` p95 (`render` `20.288 ms` p50) | `EVALUATION.md` Day 22 |
+| `WorldForgeEnv` (`refine=False`, observed-only) | 4060 host, `512x512` | `17.4`–`25.0 ms` per frame (`363.0`–`374.6 ms` / 10 frames) | `EVALUATION.md` Day 23 |
+| `WorldForgeEnv` (`refine=True`, paired student `steps=4`) | RTX 4060 CUDA, `512x512` | Steady `refine_ms=30.385`–`42.118 ms`, `elapsed_ms=93.391`–`142.566 ms` (cold first turn `refine_ms=459.8 ms` / `elapsed_ms=9958.233 ms`) | `EVALUATION.md` Day 23 |
+| Wired `HoleRefiner` interleaved bench (4-step student) | RTX 4060 CUDA, `512x512` | `refine_ms=36.85 ms` p50, `elapsed_ms=101.68 ms` p50, `114.76 ms` wall+sync p50 (~8–9 updates/s ceiling) | `DIT.md` §7 |
+| Live WebRTC `check_actions --video` (paired student `steps=4`) | RTX 4060 host, `512x512` | `22` frames at `10.2 fps`, `action_to_frame_ms` p50 `86.3 ms` / p95 `123.0 ms`; DataChannel acks `1.24 ms` p50 | `EVALUATION.md` Day 24 |
+
+- **Why refinement stays asynchronous**: at 30 FPS geometry (`33.3 ms` per frame),
+  synchronous 4-step refinement (`~100–142 ms` total / `114.76 ms` Week 3 wall+sync
+  median) cannot finish inside every geometry frame. `SceneVideoTrack` therefore
+  renders geometry on every tick without waiting for DiT and dispatches refinement
+  to a single background worker:
+  - `_pending_job` holds at most one coalesced latest-pose job while
+    `_worker_active` is `True`, preventing unbounded queue growth when camera
+    FPS exceeds DiT throughput.
+  - `_completed_results` caches at most 16 pose entries and evicts older ones.
+  - `_clear_refinement_state()` increments `_refinement_generation` and clears
+    `_completed_results` / `_pending_job` on `RESET`, discarding stale in-flight
+    fills while allowing post-`RESET` poses to be refined cleanly.
+- **Stream config status**: `SceneVideoTrack` and `ObservedGeometryTrack` accept
+  explicit `width`, `height`, and `fps` constructor parameters (verified at `30`
+  FPS on CPU tests with synthetic scenes/refiners); `backend/app/config.py`
+  (`Settings`) currently exposes DiT settings (`WORLDFORGE_DIT_CHECKPOINT`,
+  `WORLDFORGE_NUM_INFERENCE_STEPS`, `WORLDFORGE_HISTORY_NOISE_STD`,
+  `WORLDFORGE_REFINEMENT_SAMPLER`), while env-configurable stream `width`/`height`/`fps`
+  remains pending backend wiring (`GET /api/config` returns `video_fps: 10`).
+
+### Labelled Metadata & Observed Comparison Semantics
+
+- Every `SceneVideoTrack` / `WorldForgeEnv` / `HeadlessRefinementAdapter` frame
+  carries explicit `generated` metadata:
+  - `mask_empty`: `filled=False`, `label=NO_HOLE_LABEL`, raw observed geometry.
+  - `refining`: `filled=False`, `label=PENDING_LABEL`, emitted on geometry ticks
+    while the async worker is running so frames never block.
+  - `refined`: `filled=True`, `label=GENERATED_REGION_LABEL`, composites only
+    `pixel_hole_mask` (`~holes` preserved verbatim), with `num_inference_steps`,
+    resolved `sampler`, `refine_ms`, `elapsed_ms`, and `seed`.
+  - `refinement_failed` / `model_unavailable`: `filled=False` fallbacks leaving
+    observed geometry intact without faking fills.
+- **No leakage into observed geometry or history**:
+  - `HoleRefiner` encodes only the current observed renderer frame (`~holes` +
+    `(12, 13, 14)` holes), never prior refined pixels; `ActionConditionedLoop`
+    pushes only raw observed VAE latents into `LatentContextBuffer` and clears on
+    `RESET`; `SceneGeometry` arrays are never mutated.
+  - `ObservedGeometryTrack` (`mode=compare` in `backend/app/signaling.py`)
+    mirrors `primary.camera_pose_snapshot()` at the same `width`/`height`/`fps`
+    and calls `SceneGeometry.render` directly without consuming `ActionQueue` or
+    touching `HoleRefiner`, leaving `(12, 13, 14)` holes unfilled.
+- **Open Day 24 capture defects noted in `docs/week4/EVALUATION.md`**: at the
+  Day 24 browser capture commit (before `ObservedGeometryTrack` UI integration),
+  the left pane still showed the static `Observed fixture unavailable` fallback,
+  the generated-region label overlapped the stats overlay at `1280x900`, and
+  `PICK_OBJECT` updated UI readout/ack without updating WebRTC frame metadata `action`.
+
+### Explicit Week 4 Non-Claims
+
+- **No 30 FPS generative refinement**: DiT refinement is asynchronous and runs at
+  sub-geometry cadence (`~8–9` updates/s ceiling from `114.76 ms` RTX 4060 wall+sync
+  median; `86.3`–`142.6 ms` across Day 23/24 single-process/probe runs). Geometry
+  ticks during refinement carry `PENDING_LABEL`, not generated pixels.
+- **No real-world ground truth**: the left comparison pane (`Ground Truth` /
+  `Observed geometry / reconstruction`) displays unrefined single-photo mesh
+  renders with unfilled `(12, 13, 14)` holes, not metric real-world ground truth.
+- **No reward, physics, or persistent object state**: `WorldForgeEnv` always
+  returns `reward=0.0`, `PICK_OBJECT` is an imagined label only, and unobserved
+  fills synthesize visually plausible pixels without causal 3D world permanence.
+
